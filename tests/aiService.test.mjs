@@ -117,4 +117,17 @@ test('buildOpenAICompatibleBody sets max_tokens and provider-specific thinking o
     assert.equal(body.max_tokens, 4096);
     assert.deepEqual(body.response_format, { type: 'json_object' });
     assert.deepEqual(body.thinking, { type: 'disabled' });
+
+    const openaiBody = buildOpenAICompatibleBody({
+        providerId: 'openai',
+        model: 'gpt-6.2-sol',
+        messages: [{ role: 'user', content: 'oi' }],
+        temperature: 0.2,
+        expectJson: true
+    });
+
+    assert.equal(openaiBody.max_completion_tokens, 4096);
+    assert.equal(openaiBody.max_tokens, undefined);
+    assert.equal(openaiBody.temperature, undefined);
+    assert.deepEqual(openaiBody.response_format, { type: 'json_object' });
 });

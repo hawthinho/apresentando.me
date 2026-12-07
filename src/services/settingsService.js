@@ -6,7 +6,7 @@ const DEFAULT_SETTINGS = {
     provider: 'google',
     apiKey: '',
     apiKeys: {},
-    model: 'gemini-3.1-flash-lite',
+    model: 'gemini-4-hydrogen',
     models: {},
     customModel: '',
     customModels: {}

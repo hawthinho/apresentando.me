@@ -163,6 +163,7 @@ const normalizeOptimization = (data) => ({
 });
 
 const getOpenAICompatibleEndpoint = (providerId) => {
+    if (providerId === 'openai') return 'https://api.openai.com/v1/chat/completions';
     if (providerId === 'openrouter') return 'https://openrouter.ai/api/v1/chat/completions';
     if (providerId === 'deepseek') return 'https://api.deepseek.com/chat/completions';
     if (providerId === 'zai') return 'https://api.z.ai/api/paas/v4/chat/completions';
@@ -177,10 +178,15 @@ export const buildOpenAICompatibleBody = ({ providerId, model, messages, tempera
     const body = {
         model,
         messages,
-        temperature,
-        max_tokens: maxTokens,
         stream: false
     };
+
+    if (providerId === 'openai') {
+        body.max_completion_tokens = maxTokens;
+    } else {
+        body.max_tokens = maxTokens;
+        body.temperature = temperature;
+    }
 
     if (expectJson) {
         body.response_format = { type: 'json_object' };
@@ -313,10 +319,11 @@ const fetchOpenAICompatible = async ({
     try {
         let response = await sendRequest(requestBody);
 
-        // Retry without response_format only when provider rejects structured JSON parameter (400/422)
-        if ((response.status === 400 || response.status === 422) && requestBody.response_format) {
+        // Retry without optional parameters when provider rejects response_format/temperature (400/422)
+        if ((response.status === 400 || response.status === 422) && (requestBody.response_format || requestBody.temperature !== undefined)) {
             const fallbackBody = { ...requestBody };
             delete fallbackBody.response_format;
+            delete fallbackBody.temperature;
             response = await sendRequest(fallbackBody);
         }
 

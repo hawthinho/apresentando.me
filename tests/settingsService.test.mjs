@@ -19,14 +19,14 @@ const createStorage = () => {
     };
 };
 
-test('settings service defaults Gemini to 3.1 Flash-Lite', () => {
+test('settings service defaults Gemini to Gemini 4 Hydrogen', () => {
     globalThis.localStorage = createStorage();
 
     const settings = clearSettings();
 
     assert.equal(settings.provider, 'google');
-    assert.equal(settings.model, 'gemini-3.1-flash-lite');
-    assert.equal(getSelectedModelForSettings(settings), 'gemini-3.1-flash-lite');
+    assert.equal(settings.model, 'gemini-4-hydrogen');
+    assert.equal(getSelectedModelForSettings(settings), 'gemini-4-hydrogen');
 });
 
 test('settings service migrates old Gemini models to the current default', () => {
@@ -34,15 +34,15 @@ test('settings service migrates old Gemini models to the current default', () =>
 
     const saved = saveSettings({
         provider: 'google',
-        model: 'gemini-3.5-flash',
+        model: 'gemini-3.1-flash-lite',
         models: {
-            google: 'gemini-3.5-flash'
+            google: 'gemini-3.1-flash-lite'
         }
     });
 
-    assert.equal(saved.model, 'gemini-3.1-flash-lite');
-    assert.equal(saved.models.google, 'gemini-3.1-flash-lite');
-    assert.equal(getSettings().model, 'gemini-3.1-flash-lite');
+    assert.equal(saved.model, 'gemini-4-hydrogen');
+    assert.equal(saved.models.google, 'gemini-4-hydrogen');
+    assert.equal(getSettings().model, 'gemini-4-hydrogen');
 });
 
 test('settings service keeps only the active provider API key', () => {
@@ -58,7 +58,7 @@ test('settings service keeps only the active provider API key', () => {
         },
         model: 'openrouter/free',
         models: {
-            google: 'gemini-3.1-flash-lite',
+            google: 'gemini-4-hydrogen',
             openrouter: 'openrouter/free'
         }
     });
@@ -72,22 +72,22 @@ test('settings service exposes the active AI descriptor for history badges', () 
     globalThis.localStorage = createStorage();
 
     const saved = saveSettings({
-        provider: 'deepseek',
+        provider: 'openai',
         apiKeys: {
-            deepseek: 'deepseek-key'
+            openai: 'openai-key'
         },
-        model: 'deepseek-v4-pro',
+        model: 'gpt-6.2-sol',
         models: {
-            deepseek: 'deepseek-v4-pro'
+            openai: 'gpt-6.2-sol'
         }
     });
 
     assert.deepEqual(getActiveAiDescriptor(saved), {
-        providerId: 'deepseek',
-        providerLabel: 'DeepSeek',
-        providerName: 'DeepSeek',
-        modelId: 'deepseek-v4-pro',
-        modelLabel: 'DeepSeek V4 Pro'
+        providerId: 'openai',
+        providerLabel: 'OpenAI',
+        providerName: 'OpenAI',
+        modelId: 'gpt-6.2-sol',
+        modelLabel: 'GPT-6.2 Sol'
     });
 });
 
@@ -97,10 +97,10 @@ test('settings service supports custom model overrides per provider', () => {
     const saved = saveSettings({
         provider: 'openrouter',
         apiKeys: { openrouter: 'or-key' },
-        customModel: 'anthropic/claude-sonnet-4',
-        customModels: { openrouter: 'anthropic/claude-sonnet-4' }
+        customModel: 'anthropic/claude-opus-5.5',
+        customModels: { openrouter: 'anthropic/claude-opus-5.5' }
     });
 
-    assert.equal(getSelectedModelForSettings(saved), 'anthropic/claude-sonnet-4');
-    assert.equal(getActiveAiDescriptor(saved).modelId, 'anthropic/claude-sonnet-4');
+    assert.equal(getSelectedModelForSettings(saved), 'anthropic/claude-opus-5.5');
+    assert.equal(getActiveAiDescriptor(saved).modelId, 'anthropic/claude-opus-5.5');
 });

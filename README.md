@@ -7,10 +7,11 @@
   [![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](#)
   [![Vite](https://img.shields.io/badge/Vite-B73BFE?style=for-the-badge&logo=vite&logoColor=FFD62E)](#)
   [![TailwindCSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](#)
-  [![Gemini API](https://img.shields.io/badge/Google_Gemini-8E75B2?style=for-the-badge&logo=google&logoColor=white)](#)
+  [![Gemini API](https://img.shields.io/badge/Google_Gemini_4-8E75B2?style=for-the-badge&logo=google&logoColor=white)](#)
+  [![OpenAI](https://img.shields.io/badge/OpenAI_GPT--6-111111?style=for-the-badge&logo=openai&logoColor=white)](#)
   [![OpenRouter](https://img.shields.io/badge/OpenRouter-111111?style=for-the-badge&logoColor=white)](#)
-  [![DeepSeek](https://img.shields.io/badge/DeepSeek_V4-1A1A1A?style=for-the-badge&logoColor=white)](#)
-  [![Z.ai](https://img.shields.io/badge/Z.ai_GLM_5.1-00B386?style=for-the-badge&logoColor=white)](#)
+  [![DeepSeek](https://img.shields.io/badge/DeepSeek_V4.1-1A1A1A?style=for-the-badge&logoColor=white)](#)
+  [![Z.ai](https://img.shields.io/badge/Z.ai_GLM_5.4-00B386?style=for-the-badge&logoColor=white)](#)
 </div>
 
 ---
@@ -53,8 +54,8 @@ Este projeto foi construído usando tecnologias modernas focadas em agilidade e 
 
 - **React (`^19.x`)** via **Vite** para a interface interativa.
 - **TailwindCSS** para uma estilização performática e semântica.
-- **@google/generative-ai** como motor Gemini padrão (usando `gemini-3.1-flash-lite`).
-- **OpenRouter / DeepSeek / Z.ai** por API compatível com OpenAI Chat Completions.
+- **@google/generative-ai** como motor Gemini padrão (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`).
+- **OpenAI / OpenRouter / DeepSeek / Z.ai** por API compatível com OpenAI Chat Completions (além de campo opcional de modelo customizado).
 - **pdfjs-dist** para manipulação binária e visual do documento via Client-side.
 - **jsPDF** para emissão de PDFs dinâmicos baseados no JSON otimizado.
 
@@ -90,16 +91,19 @@ O APRESENTANDO.ME opera no formato BYOK (*Bring Your Own Key*). Acesse **Configu
 
 ### Provedores suportados
 
-- **Google Gemini (`gemini-3.1-flash-lite`)**
+- **Google Gemini (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`)**
   Obtenha chave em [Google AI Studio](https://aistudio.google.com/apikey). Possui cota gratuita e uso pago conforme sua conta.
 
-- **OpenRouter (`openrouter/free`)**
-  Obtenha chave em [OpenRouter Keys](https://openrouter.ai/keys). A opção padrão usa o Free Router, que escolhe modelos gratuitos compatíveis e pode variar em velocidade/disponibilidade. Também há modelos pagos via OpenRouter, como DeepSeek V4 Pro e Z.ai GLM 5.1.
+- **OpenAI (`gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-6.2-astra`)**
+  Obtenha chave em [OpenAI Platform](https://platform.openai.com/api-keys). Modelos pagos por token da família GPT-6.
 
-- **DeepSeek (`deepseek-v4-pro`)**
-  Obtenha chave em [DeepSeek Platform](https://platform.deepseek.com/api_keys). Modelo pago por token, recomendado quando você quer maior estabilidade que o roteador gratuito.
+- **OpenRouter (`openrouter/free` + modelos fixos)**
+  Obtenha chave em [OpenRouter Keys](https://openrouter.ai/keys). A opção padrão usa o Free Router, além de acesso direto a Gemini 4, GPT-6, Claude Sonnet 4.6 / Opus 5.5, DeepSeek V4.1/V4 Pro e Z.ai GLM 5.4.
 
-- **Z.ai (`glm-5.1`)**
+- **DeepSeek (`deepseek-flash`, `deepseek-v4-pro`)**
+  Obtenha chave em [DeepSeek Platform](https://platform.deepseek.com/api_keys). Modelos V4.1 Flash e V4 Pro pagos por token.
+
+- **Z.ai (`glm-5.4`, `glm-5.3-flash`, `glm-5.3`)**
   Obtenha chave em [Z.ai Model API](https://z.ai/model-api). Use a API geral da Z.ai; o endpoint de Coding Plan é voltado para ferramentas de coding específicas.
 
 ### Diagnose e Override

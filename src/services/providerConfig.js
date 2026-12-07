@@ -4,7 +4,7 @@ export const PROVIDERS = {
         label: 'Google Gemini',
         shortLabel: 'Gemini',
         billingLabel: 'Cota gratuita + uso pago',
-        defaultModel: 'gemini-3.1-flash-lite',
+        defaultModel: 'gemini-4-hydrogen',
         apiKeyLabel: 'Gemini API Key',
         docsUrl: 'https://aistudio.google.com/apikey',
         docsSteps: [
@@ -14,11 +14,77 @@ export const PROVIDERS = {
         ],
         models: [
             {
-                id: 'gemini-3.1-flash-lite',
-                label: 'Gemini 3.1 Flash-Lite',
+                id: 'gemini-4-hydrogen',
+                label: 'Gemini 4 Hydrogen',
                 badge: 'Recomendado',
                 billing: 'Cota gratuita + uso pago',
-                description: 'Modelo padrão para análise rápida, menor custo e boa latência.'
+                description: 'Modelo rápido da família Gemini 4 com ótimo equilíbrio entre qualidade, velocidade e custo.'
+            },
+            {
+                id: 'gemini-4-neon',
+                label: 'Gemini 4 Neon',
+                badge: 'Avançado',
+                billing: 'Pago por token',
+                description: 'Inteligência de fronteira para análises mais profundas e reescrita cirúrgica de currículos.'
+            },
+            {
+                id: 'gemini-4-carbon',
+                label: 'Gemini 4 Carbon',
+                badge: 'Flagship',
+                billing: 'Pago por token',
+                description: 'Modelo flagship de raciocínio pesado da geração Gemini 4 com 1M de contexto.'
+            },
+            {
+                id: 'gemini-3.5-flash-lite',
+                label: 'Gemini 3.5 Flash-Lite',
+                badge: 'Econômico',
+                billing: 'Cota gratuita + uso pago',
+                description: 'Alternativa ultra-rápida e mais barata para alto volume de análises.'
+            }
+        ]
+    },
+    openai: {
+        id: 'openai',
+        label: 'OpenAI',
+        shortLabel: 'OpenAI',
+        billingLabel: 'Pago por token',
+        defaultModel: 'gpt-6.2-sol',
+        apiKeyLabel: 'OpenAI API Key',
+        docsUrl: 'https://platform.openai.com/api-keys',
+        baseUrl: 'https://api.openai.com/v1/chat/completions',
+        docsSteps: [
+            'Acesse OpenAI Platform.',
+            'Abra API keys e crie uma nova chave.',
+            'Garanta créditos ativos em Billing antes de usar.'
+        ],
+        models: [
+            {
+                id: 'gpt-6.2-sol',
+                label: 'GPT-6.2 Sol',
+                badge: 'Recomendado',
+                billing: 'Pago por token',
+                description: 'Modelo equilibrado da geração GPT-6 para escrita profissional, precisão ATS e ótimo custo-benefício.'
+            },
+            {
+                id: 'gpt-6.1-terra',
+                label: 'GPT-6.1 Terra',
+                badge: 'Rápido',
+                billing: 'Pago por token',
+                description: 'Rápido e excelente para redação clara, currículos e cartas de apresentação naturais.'
+            },
+            {
+                id: 'gpt-6-luna',
+                label: 'GPT-6 Luna',
+                badge: 'Econômico',
+                billing: 'Pago por token',
+                description: 'Opção mais barata e veloz da família GPT-6 para análises frequentes.'
+            },
+            {
+                id: 'gpt-6.2-astra',
+                label: 'GPT-6.2 Astra',
+                badge: 'Flagship',
+                billing: 'Pago por token',
+                description: 'Flagship da OpenAI para raciocínio complexo e otimização de perfis executivos/técnicos.'
             }
         ]
     },
@@ -33,7 +99,7 @@ export const PROVIDERS = {
         docsSteps: [
             'Crie uma conta em OpenRouter.',
             'Abra Keys e gere uma chave.',
-            'Use OpenRouter Free para testes ou escolha um modelo pago.'
+            'Use OpenRouter Free para testes ou escolha qualquer modelo fixo (ou customizado).'
         ],
         models: [
             {
@@ -41,21 +107,63 @@ export const PROVIDERS = {
                 label: 'OpenRouter Free Router',
                 badge: 'Grátis',
                 billing: 'Grátis com limites e variação de modelo',
-                description: 'Escolhe automaticamente um modelo gratuito compatível; ideal para testes.'
+                description: 'Escolhe automaticamente um modelo gratuito compatível; ideal para testes sem custo.'
             },
             {
-                id: 'deepseek/deepseek-v4-pro',
+                id: 'google/gemini-4-hydrogen',
+                label: 'Gemini 4 Hydrogen via OpenRouter',
+                badge: 'Pago',
+                billing: 'Pago por token via OpenRouter',
+                description: 'Gemini 4 Hydrogen com modelo fixo roteado via OpenRouter.'
+            },
+            {
+                id: 'google/gemini-4-neon',
+                label: 'Gemini 4 Neon via OpenRouter',
+                badge: 'Pago',
+                billing: 'Pago por token via OpenRouter',
+                description: 'Gemini 4 Neon para reescritas de alta precisão via OpenRouter.'
+            },
+            {
+                id: 'openai/gpt-6.1-sol',
+                label: 'GPT-6.1 Sol via OpenRouter',
+                badge: 'Pago',
+                billing: 'Pago por token via OpenRouter',
+                description: 'Família OpenAI GPT-6 roteada via OpenRouter sem precisar de conta separada.'
+            },
+            {
+                id: 'anthropic/claude-sonnet-4.6',
+                label: 'Claude Sonnet 4.6 via OpenRouter',
+                badge: 'Pago',
+                billing: 'Pago por token via OpenRouter',
+                description: 'Excelente para escrita humana, naturalidade e cartas de apresentação refinadas.'
+            },
+            {
+                id: 'anthropic/claude-opus-5.5',
+                label: 'Claude Opus 5.5 via OpenRouter',
+                badge: 'Pago',
+                billing: 'Pago por token via OpenRouter',
+                description: 'Modelo topo de linha da Anthropic para reescritas executivas e análises complexas.'
+            },
+            {
+                id: 'deepseek/deepseek-v4.1-flash-1017',
+                label: 'DeepSeek V4.1 Flash via OpenRouter',
+                badge: 'Pago',
+                billing: 'Pago por token via OpenRouter',
+                description: 'DeepSeek V4.1 Flash rápido e muito barato via OpenRouter.'
+            },
+            {
+                id: 'deepseek/deepseek-v4-pro-0813',
                 label: 'DeepSeek V4 Pro via OpenRouter',
                 badge: 'Pago',
                 billing: 'Pago por token via OpenRouter',
-                description: 'Roteamento OpenRouter para DeepSeek V4 Pro com modelo fixo.'
+                description: 'DeepSeek V4 Pro (0813) com 1M de contexto e raciocínio forte via OpenRouter.'
             },
             {
-                id: 'z-ai/glm-5.1',
-                label: 'Z.ai GLM 5.1 via OpenRouter',
+                id: 'z-ai/glm-5.4',
+                label: 'Z.ai GLM 5.4 via OpenRouter',
                 badge: 'Pago',
                 billing: 'Pago por token via OpenRouter',
-                description: 'Roteamento OpenRouter para GLM 5.1 com modelo fixo.'
+                description: 'GLM 5.4 flagship da Z.ai roteado via OpenRouter.'
             }
         ]
     },
@@ -64,7 +172,7 @@ export const PROVIDERS = {
         label: 'DeepSeek',
         shortLabel: 'DeepSeek',
         billingLabel: 'Pago por token',
-        defaultModel: 'deepseek-v4-pro',
+        defaultModel: 'deepseek-flash',
         apiKeyLabel: 'DeepSeek API Key',
         docsUrl: 'https://platform.deepseek.com/api_keys',
         baseUrl: 'https://api.deepseek.com/chat/completions',
@@ -75,18 +183,18 @@ export const PROVIDERS = {
         ],
         models: [
             {
-                id: 'deepseek-v4-pro',
-                label: 'DeepSeek V4 Pro',
-                badge: 'Pago',
+                id: 'deepseek-flash',
+                label: 'DeepSeek V4.1 Flash',
+                badge: 'Recomendado',
                 billing: 'Pago por token',
-                description: 'Modelo premium com contexto amplo e raciocínio forte.'
+                description: 'Modelo atual padrão (V4.1-Flash-1017): rápido, econômico e com thinking nativo.'
             },
             {
-                id: 'deepseek-v4-flash',
-                label: 'DeepSeek V4 Flash',
-                badge: 'Pago',
+                id: 'deepseek-v4-pro',
+                label: 'DeepSeek V4 Pro',
+                badge: 'Flagship',
                 billing: 'Pago por token',
-                description: 'Alternativa mais econômica para análises frequentes.'
+                description: 'Modelo flagship (V4-Pro-0813) com 1M de contexto e raciocínio avançado.'
             }
         ]
     },
@@ -95,7 +203,7 @@ export const PROVIDERS = {
         label: 'Z.ai',
         shortLabel: 'Z.ai',
         billingLabel: 'Pago por token',
-        defaultModel: 'glm-5.1',
+        defaultModel: 'glm-5.4',
         apiKeyLabel: 'Z.ai API Key',
         docsUrl: 'https://z.ai/model-api',
         baseUrl: 'https://api.z.ai/api/paas/v4/chat/completions',
@@ -106,11 +214,25 @@ export const PROVIDERS = {
         ],
         models: [
             {
-                id: 'glm-5.1',
-                label: 'GLM 5.1',
+                id: 'glm-5.4',
+                label: 'GLM 5.4',
+                badge: 'Recomendado',
+                billing: 'Pago por token',
+                description: 'Flagship atual da Z.ai (Loop Transformer, 1M de contexto) com escrita refinada.'
+            },
+            {
+                id: 'glm-5.3-flash',
+                label: 'GLM 5.3 Flash',
+                badge: 'Econômico',
+                billing: 'Pago por token',
+                description: 'Variante rápida e econômica de alta eficiência para análises frequentes.'
+            },
+            {
+                id: 'glm-5.3',
+                label: 'GLM 5.3',
                 badge: 'Pago',
                 billing: 'Pago por token',
-                description: 'Modelo flagship da Z.ai para tarefas longas e escrita mais refinada.'
+                description: 'Modelo de raciocínio avançado com 1M de contexto da família GLM 5.'
             }
         ]
     }
