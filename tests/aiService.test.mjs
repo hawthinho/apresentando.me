@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+    buildGeminiRequestBody,
     buildOpenAICompatibleBody,
+    extractGeminiText,
     extractJsonText,
     normalizeAnalysis,
     normalizeResumeData
@@ -130,4 +132,36 @@ test('buildOpenAICompatibleBody sets max_tokens and provider-specific thinking o
     assert.equal(openaiBody.max_tokens, undefined);
     assert.equal(openaiBody.temperature, undefined);
     assert.deepEqual(openaiBody.response_format, { type: 'json_object' });
+});
+
+test('buildGeminiRequestBody sets minimal thinking and high token ceiling for Gemini 4 JSON responses', () => {
+    const body = buildGeminiRequestBody({
+        model: 'gemini-4-hydrogen',
+        systemPrompt: 'sys',
+        userPrompt: 'usr',
+        temperature: 0,
+        expectJson: true,
+        maxTokens: 8192
+    });
+
+    assert.equal(body.generationConfig.maxOutputTokens, 8192);
+    assert.equal(body.generationConfig.responseMimeType, 'application/json');
+    assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
+});
+
+test('extractGeminiText skips internal thought parts and returns visible JSON text', () => {
+    const text = extractGeminiText({
+        candidates: [
+            {
+                content: {
+                    parts: [
+                        { thought: true, text: 'Let me think about {atsScore} first...' },
+                        { text: '{"atsScore": 91}' }
+                    ]
+                }
+            }
+        ]
+    });
+
+    assert.equal(text, '{"atsScore": 91}');
 });

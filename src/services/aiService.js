@@ -1,4 +1,3 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { getCoverLetterStyle } from "./coverLetterStyles.js";
 import { buildKeywordTransferBrief, improveKeywordCoverage } from "./jobKeywordService.js";
 import { getLanguageSpec, resolveOutputLanguage } from "./languageConfig.js";
@@ -58,9 +57,14 @@ export const extractJsonText = (text) => {
     } catch {
         const balanced = findBalancedJsonObject(cleaned);
         if (balanced) {
-            JSON.parse(balanced);
-            return balanced;
+            try {
+                JSON.parse(balanced);
+                return balanced;
+            } catch {
+                // Fall through to descriptive error below
+            }
         }
+        console.warn('Trecho retornado pela IA fora de JSON válido:', cleaned.slice(0, 400));
         throw new Error("Resposta da IA não contém JSON válido.");
     }
 };
@@ -359,6 +363,65 @@ const fetchOpenAICompatible = async ({
     }
 };
 
+/**
+ * @param {{ model: string, systemPrompt: string, userPrompt: string, temperature: number, expectJson: boolean, maxTokens?: number, minimalThinking?: boolean }} params
+ */
+export const buildGeminiRequestBody = ({
+    model,
+    systemPrompt,
+    userPrompt,
+    temperature,
+    expectJson,
+    maxTokens = 8192,
+    minimalThinking = false
+}) => {
+    /** @type {Record<string, any>} */
+    const generationConfig = {
+        temperature,
+        maxOutputTokens: maxTokens
+    };
+
+    if (expectJson) {
+        generationConfig.responseMimeType = 'application/json';
+    }
+
+    // Gemini 3/4 thinking models share maxOutputTokens with thought tokens; cap thinking for rigid JSON/ping tasks
+    if ((expectJson || minimalThinking) && /^gemini-(3|4)/i.test(String(model || ''))) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+    }
+
+    return {
+        systemInstruction: {
+            parts: [{ text: systemPrompt }]
+        },
+        contents: [
+            {
+                role: 'user',
+                parts: [{ text: userPrompt }]
+            }
+        ],
+        generationConfig
+    };
+};
+
+export const extractGeminiText = (payload) => {
+    const candidate = payload?.candidates?.[0];
+    const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+    const nonThoughtText = parts
+        .filter((part) => !part?.thought && typeof part?.text === 'string')
+        .map((part) => part.text)
+        .join('')
+        .trim();
+
+    if (nonThoughtText) return nonThoughtText;
+
+    return parts
+        .filter((part) => typeof part?.text === 'string')
+        .map((part) => part.text)
+        .join('')
+        .trim();
+};
+
 const fetchGemini = async ({
     apiKey,
     model,
@@ -366,47 +429,82 @@ const fetchGemini = async ({
     userPrompt,
     temperature,
     expectJson,
-    maxTokens = 4096,
+    maxTokens = 8192,
+    minimalThinking = false,
     signal,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
 }) => {
-    const linked = createLinkedAbortController(signal, timeoutMs);
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const geminiModel = genAI.getGenerativeModel({
+    const provider = getProvider('google');
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const headers = {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+    };
+
+    const requestBody = buildGeminiRequestBody({
         model,
-        systemInstruction: systemPrompt,
-        generationConfig: {
-            temperature,
-            maxOutputTokens: maxTokens,
-            ...(expectJson ? { responseMimeType: 'application/json' } : {})
-        }
+        systemPrompt,
+        userPrompt,
+        temperature,
+        expectJson,
+        maxTokens,
+        minimalThinking
     });
 
-    const abortPromise = new Promise((_, reject) => {
-        if (linked.signal.aborted) {
-            reject(new DOMException('Aborted', 'AbortError'));
-            return;
-        }
-        linked.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    const linked = createLinkedAbortController(signal, timeoutMs);
+
+    const sendRequest = async (body) => fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: linked.signal
     });
 
     try {
-        const result = await Promise.race([
-            geminiModel.generateContent(userPrompt),
-            abortPromise
-        ]);
-        const response = await result.response;
-        return response.text();
+        let response = await sendRequest(requestBody);
+
+        // Retry without thinkingConfig if a model variant rejects thinkingLevel
+        if (response.status === 400 && requestBody.generationConfig?.thinkingConfig) {
+            const fallbackBody = {
+                ...requestBody,
+                generationConfig: { ...requestBody.generationConfig }
+            };
+            delete fallbackBody.generationConfig.thinkingConfig;
+            response = await sendRequest(fallbackBody);
+        }
+
+        // Single transient backoff retry for 429/503
+        if (response.status === 429 || response.status === 503) {
+            await delay(1500, linked.signal);
+            response = await sendRequest(requestBody);
+        }
+
+        if (!response.ok) {
+            const errorText = await response.text().catch(() => '');
+            if (response.status === 400 && /API_KEY_INVALID|API key not valid/i.test(errorText)) {
+                throw new Error('API Key do Gemini inválida ou sem permissão. Verifique suas Configurações.');
+            }
+            throw new Error(formatProviderHttpError(provider, response.status, errorText));
+        }
+
+        const payload = await response.json();
+        const text = extractGeminiText(payload);
+        const finishReason = payload?.candidates?.[0]?.finishReason;
+
+        if (!text) {
+            if (finishReason === 'MAX_TOKENS') {
+                throw new Error('A resposta do Gemini atingiu o limite de tokens antes de concluir. Tente novamente ou escolha outro modelo.');
+            }
+            throw new Error('Gemini não retornou conteúdo utilizável.');
+        }
+
+        return text;
     } catch (error) {
         if (error?.name === 'AbortError') {
             if (linked.isTimedOut()) {
                 throw new Error('Tempo limite excedido ao aguardar resposta do Gemini. Tente novamente.');
             }
             throw new Error('Operação cancelada pelo usuário.');
-        }
-        const message = String(error?.message || '');
-        if (/API_KEY_INVALID|API key not valid|401|403/i.test(message)) {
-            throw new Error('API Key do Gemini inválida ou sem permissão. Verifique suas Configurações.');
         }
         throw error;
     } finally {
@@ -419,7 +517,8 @@ const generateText = async ({
     userPrompt,
     temperature = 0.2,
     expectJson = false,
-    maxTokens = 4096,
+    maxTokens = 8192,
+    minimalThinking = false,
     signal,
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     overrideConfig = null
@@ -434,7 +533,7 @@ const generateText = async ({
     }
 
     if (provider.id === 'google') {
-        return fetchGemini({ apiKey, model, systemPrompt, userPrompt, temperature, expectJson, maxTokens, signal, timeoutMs });
+        return fetchGemini({ apiKey, model, systemPrompt, userPrompt, temperature, expectJson, maxTokens, minimalThinking, signal, timeoutMs });
     }
 
     return fetchOpenAICompatible({
@@ -466,7 +565,8 @@ export const testProviderConnection = async ({ providerId, apiKey, model, signal
         userPrompt: 'Teste de conectividade.',
         temperature: 0,
         expectJson: false,
-        maxTokens: 16,
+        maxTokens: 512,
+        minimalThinking: true,
         signal,
         timeoutMs: TEST_CONNECTION_TIMEOUT_MS,
         overrideConfig: {
@@ -560,7 +660,7 @@ ${hasJobDescription ? jobDescription : "Não fornecida"}
             userPrompt,
             temperature: 0,
             expectJson: true,
-            maxTokens: 2048,
+            maxTokens: 8192,
             signal
         });
 
@@ -679,7 +779,7 @@ ${jobDescription || "Não fornecida. Otimize para clareza, leitura ATS e competi
             userPrompt,
             temperature: 0.25,
             expectJson: true,
-            maxTokens: 4096,
+            maxTokens: 16384,
             signal
         });
 
@@ -751,7 +851,7 @@ Escreva uma carta que soe como uma pessoa competente falando com outra pessoa co
             userPrompt,
             temperature: 0.55,
             expectJson: false,
-            maxTokens: 2048,
+            maxTokens: 4096,
             signal
         });
 
