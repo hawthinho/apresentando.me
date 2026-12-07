@@ -504,6 +504,24 @@ function parseLanguageLine(line) {
     };
 }
 
+const LATEX_ESCAPE_MAP = {
+    '\\': '\\textbackslash{}',
+    '&': '\\&',
+    '%': '\\%',
+    '$': '\\$',
+    '#': '\\#',
+    '_': '\\_',
+    '{': '\\{',
+    '}': '\\}',
+    '~': '\\textasciitilde{}',
+    '^': '\\textasciicircum{}'
+};
+
+const escapeLatex = (str) => {
+    if (!str) return '';
+    return String(str).replace(/[\\&%$#_{}~^]/g, (char) => LATEX_ESCAPE_MAP[char]);
+};
+
 /**
  * Format structured resume data to LaTeX code
  * @param {object} data - Structured resume data
@@ -520,14 +538,6 @@ export const formatResumeToLatex = (data) => {
     const education = Array.isArray(data.education) ? data.education : [];
     const certificates = Array.isArray(data.certificates) ? data.certificates : [];
     const languages = Array.isArray(data.languages) ? data.languages : [];
-    const escapeLatex = (str) => {
-        if (!str) return '';
-        return str
-            .replace(/\\/g, '\\textbackslash{}')
-            .replace(/([&%$#_{}])/g, '\\$1')
-            .replace(/~/g, '\\textasciitilde{}')
-            .replace(/\^/g, '\\textasciicircum{}');
-    };
 
     const formatDateRange = (startDate, endDate) => [startDate, endDate].filter(Boolean).join(' a ');
 
@@ -574,14 +584,19 @@ ${escapeLatex(data.summary)}
         experiences.forEach(exp => {
             latex += `\\textbf{${escapeLatex(exp.role)}}\\par
 ${[exp.company, formatDateRange(exp.startDate, exp.endDate)].filter(Boolean).map(escapeLatex).join(' | ')}\\par
-\\begin{itemize}
 `;
-            (exp.bullets || []).forEach(bullet => {
-                latex += `    \\item ${escapeLatex(bullet)}
+            const bullets = (exp.bullets || []).filter(Boolean);
+            if (bullets.length > 0) {
+                latex += `\\begin{itemize}
 `;
-            });
-            latex += `\\end{itemize}
-\\vspace{3pt}
+                bullets.forEach(bullet => {
+                    latex += `    \\item ${escapeLatex(bullet)}
+`;
+                });
+                latex += `\\end{itemize}
+`;
+            }
+            latex += `\\vspace{3pt}
 `;
         });
     }
@@ -693,16 +708,7 @@ ${[edu.institution, edu.year].filter(Boolean).map(escapeLatex).join(' | ')}\\par
  * @returns {string} LaTeX code
  */
 export const formatCoverLetterToLatex = (content) => {
-    const escapeLatex = (str) => {
-        if (!str) return '';
-        return str
-            .replace(/\\/g, '\\textbackslash{}')
-            .replace(/([&%$#_{}])/g, '\\$1')
-            .replace(/~/g, '\\textasciitilde{}')
-            .replace(/\^/g, '\\textasciicircum{}');
-    };
-
-    const paragraphs = content.split('\\n\\n').map(p => p.trim()).filter(Boolean);
+    const paragraphs = String(content || '').split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
     let latex = `\\documentclass[a4paper,11pt]{article}
 \\usepackage[utf8]{inputenc}
 \\usepackage[T1]{fontenc}
@@ -736,17 +742,7 @@ export const formatCoverLetterToLatex = (content) => {
  * @returns {string} LaTeX code
  */
 export const formatCombinedToLatex = (resumeLatex, coverLetter) => {
-    
-    const escapeLatex = (str) => {
-        if (!str) return '';
-        return str
-            .replace(/\\/g, '\\textbackslash{}')
-            .replace(/([&%$#_{}])/g, '\\$1')
-            .replace(/~/g, '\\textasciitilde{}')
-            .replace(/\\^/g, '\\textasciicircum{}');
-    };
-
-    const paragraphs = coverLetter.split('\\n\\n').map(p => p.trim()).filter(Boolean);
+    const paragraphs = String(coverLetter || '').split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
     let coverLetterBlock = `\\begin{flushright}\n  \\today\n\\end{flushright}\n\\vspace{1cm}\n\n`;
     for (const p of paragraphs) {
         coverLetterBlock += `${escapeLatex(p)}\n\n`;

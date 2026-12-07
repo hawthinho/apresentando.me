@@ -3,11 +3,51 @@ const MAX_HISTORY_ITEMS = 50;
 
 const getStorageKey = () => STORAGE_KEY;
 
+const createEntryId = () => {
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+        return globalThis.crypto.randomUUID();
+    }
+    return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+};
+
+const persistHistory = (items) => {
+    const queue = Array.isArray(items) ? [...items] : [];
+
+    while (queue.length > 0) {
+        try {
+            localStorage.setItem(getStorageKey(), JSON.stringify(queue));
+            return true;
+        } catch {
+            if (queue.length === 1) {
+                try {
+                    const minimal = {
+                        ...queue[0],
+                        latexCode: undefined
+                    };
+                    localStorage.setItem(getStorageKey(), JSON.stringify([minimal]));
+                    return true;
+                } catch {
+                    return false;
+                }
+            }
+            queue.pop();
+        }
+    }
+
+    try {
+        localStorage.setItem(getStorageKey(), '[]');
+        return true;
+    } catch {
+        return false;
+    }
+};
+
 export const getAnalysisHistory = () => {
     try {
         const stored = localStorage.getItem(getStorageKey());
         if (!stored) return [];
-        return JSON.parse(stored);
+        const parsed = JSON.parse(stored);
+        return Array.isArray(parsed) ? parsed : [];
     } catch {
         return [];
     }
@@ -17,14 +57,18 @@ export const saveAnalysis = (analysis) => {
     const history = getAnalysisHistory();
 
     const newEntry = {
-        id: Date.now(),
+        id: createEntryId(),
         fileName: analysis.fileName || 'Currículo.pdf',
         date: new Date().toISOString(),
         atsScore: analysis.atsScore,
         matchScore: analysis.matchScore,
         data: analysis.data,
         resumeText: analysis.resumeText,
+        ...(analysis.optimizationResumeText && analysis.optimizationResumeText !== analysis.resumeText
+            ? { optimizationResumeText: analysis.optimizationResumeText }
+            : {}),
         jobDescription: analysis.jobDescription,
+        pdfMetadata: analysis.pdfMetadata || null,
         analysisAi: analysis.analysisAi || null,
         optimizationAi: analysis.optimizationAi || null
     };
@@ -32,7 +76,7 @@ export const saveAnalysis = (analysis) => {
     // Add to beginning and limit size
     const updatedHistory = [newEntry, ...history].slice(0, MAX_HISTORY_ITEMS);
 
-    localStorage.setItem(getStorageKey(), JSON.stringify(updatedHistory));
+    persistHistory(updatedHistory);
 
     return newEntry;
 };
@@ -41,7 +85,7 @@ export const deleteAnalysis = (analysisId) => {
     const history = getAnalysisHistory();
     const updatedHistory = history.filter(item => item.id !== analysisId);
 
-    localStorage.setItem(getStorageKey(), JSON.stringify(updatedHistory));
+    persistHistory(updatedHistory);
 };
 
 export const clearAnalysisHistory = () => {
@@ -57,7 +101,7 @@ export const updateAnalysis = (analysisId, updates) => {
         return item;
     });
 
-    localStorage.setItem(getStorageKey(), JSON.stringify(updatedHistory));
+    persistHistory(updatedHistory);
 };
 
 export const formatHistoryDate = (isoDate) => {

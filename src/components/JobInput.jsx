@@ -199,12 +199,6 @@ export const JobInput = ({ value, onChange }) => {
                             placeholder={`>_ Cole aqui a descrição da vaga...\n\nListe requisitos técnicos, habilidades e competências avaliadas.\n\nIsto melhora a precisão da análise ATS.`}
                             spellCheck="false"
                         />
-
-                        <style>{`
-                            .custom-scrollbar-job::-webkit-scrollbar { width: 8px; }
-                            .custom-scrollbar-job::-webkit-scrollbar-track { background: transparent; }
-                            .custom-scrollbar-job::-webkit-scrollbar-thumb { background-color: #121212; border: 2px solid white; }
-                        `}</style>
                     </div>
 
                     {/* Bottom bar with progress */}

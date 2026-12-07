@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import {
+    buildOpenAICompatibleBody,
+    extractJsonText,
+    normalizeAnalysis,
+    normalizeResumeData
+} from '../src/services/aiService.js';
 import { COVER_LETTER_STYLES, getCoverLetterStyle } from '../src/services/coverLetterStyles.js';
 import { sanitizeCoverLetterText, sanitizeGeneratedText, stripAiDashMarks } from '../src/services/textSanitizer.js';
 
@@ -52,4 +58,63 @@ test('cover letter styles expose five selectable prompt variants with fallback',
     );
     assert.equal(getCoverLetterStyle('humana').label, 'Humana e natural');
     assert.equal(getCoverLetterStyle('invalida').id, 'direta');
+});
+
+test('sanitizeCoverLetterText preserves intentional paragraph breaks', () => {
+    const letter = 'Olá, time de Engenharia.\n\nTenho 6 anos com React e Node.js. Liderei a migração do checkout.\n\nNa Acme, reduzi a latência em 40%. Também estruturei testes automatizados.\n\nTenho interesse em contribuir com a squad.';
+
+    const sanitized = sanitizeCoverLetterText(letter);
+    const paragraphs = sanitized.split('\n\n');
+
+    assert.equal(paragraphs.length, 4);
+    assert.equal(paragraphs[0], 'Olá, time de Engenharia.');
+    assert.match(paragraphs[1], /^Tenho 6 anos/);
+    assert.match(paragraphs[2], /^Na Acme/);
+});
+
+test('extractJsonText extracts balanced JSON objects from noisy model output', () => {
+    const raw = 'Aqui está o JSON:\n```json\n{"atsScore": 88, "note": "ok } interno"}\n```\nFim {extra}';
+    const parsed = JSON.parse(extractJsonText(raw));
+    assert.equal(parsed.atsScore, 88);
+    assert.equal(parsed.note, 'ok } interno');
+});
+
+test('normalizeAnalysis clamps scores and clears match fields without job description', () => {
+    const withoutJob = normalizeAnalysis({
+        atsScore: 145,
+        probability: 'Desconhecida',
+        matchScore: 90,
+        foundKeywords: ['React'],
+        missingKeywords: ['Docker']
+    }, false);
+
+    assert.equal(withoutJob.atsScore, 100);
+    assert.equal(withoutJob.probability, 'Média');
+    assert.equal(withoutJob.matchScore, null);
+    assert.equal(withoutJob.foundKeywords, null);
+    assert.equal(withoutJob.missingKeywords, null);
+});
+
+test('normalizeResumeData preserves phoneIsWhatsapp and filters empty rows', () => {
+    const normalized = normalizeResumeData({
+        contact: { name: 'Ana', phone: '+55 11 99999-0000', phoneIsWhatsapp: true },
+        experiences: [{ role: '', company: '', bullets: [] }, { role: 'Dev', company: 'Acme', bullets: ['Entregou API'] }]
+    });
+
+    assert.equal(normalized.contact.phoneIsWhatsapp, true);
+    assert.equal(normalized.experiences.length, 1);
+});
+
+test('buildOpenAICompatibleBody sets max_tokens and provider-specific thinking options', () => {
+    const body = buildOpenAICompatibleBody({
+        providerId: 'deepseek',
+        model: 'deepseek-v4-pro',
+        messages: [{ role: 'user', content: 'oi' }],
+        temperature: 0.2,
+        expectJson: true
+    });
+
+    assert.equal(body.max_tokens, 4096);
+    assert.deepEqual(body.response_format, { type: 'json_object' });
+    assert.deepEqual(body.thinking, { type: 'disabled' });
 });

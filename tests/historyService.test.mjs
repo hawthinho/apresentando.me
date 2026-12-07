@@ -75,3 +75,27 @@ test('history service can clear all saved analyses', () => {
     clearAnalysisHistory();
     assert.deepEqual(getAnalysisHistory(), []);
 });
+
+test('history service recovers gracefully from localStorage quota errors by pruning oldest items', () => {
+    const store = new Map();
+    let maxBytes = 600;
+    globalThis.localStorage = {
+        getItem: (key) => store.has(key) ? store.get(key) : null,
+        setItem: (key, value) => {
+            if (String(value).length > maxBytes) {
+                throw new DOMException('Quota exceeded', 'QuotaExceededError');
+            }
+            store.set(key, String(value));
+        },
+        removeItem: (key) => store.delete(key),
+        clear: () => store.clear()
+    };
+
+    saveAnalysis({ fileName: 'old.pdf', atsScore: 60, data: {}, resumeText: 'x'.repeat(220) });
+    const latest = saveAnalysis({ fileName: 'new.pdf', atsScore: 95, data: {}, resumeText: 'y'.repeat(220) });
+
+    const history = getAnalysisHistory();
+    assert.equal(history.length, 1);
+    assert.equal(history[0].id, latest.id);
+    assert.equal(history[0].fileName, 'new.pdf');
+});

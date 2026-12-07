@@ -3,9 +3,12 @@ import pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
+const MAX_PAGES_TO_PARSE = 10;
+const MIN_EXTRACTABLE_CHARS = 40;
+
 const round = (value) => Math.round(value * 100) / 100;
 
-const groupTextItemsIntoLines = (items) => {
+export const groupTextItemsIntoLines = (items) => {
     const lines = new Map();
 
     items.forEach((item) => {
@@ -25,6 +28,17 @@ const groupTextItemsIntoLines = (items) => {
         .filter(Boolean);
 };
 
+export const extractColumnAwareLines = (items, pageWidth) => {
+    const splitX = pageWidth * 0.48;
+    const leftItems = items.filter((item) => item.x < splitX);
+    const rightItems = items.filter((item) => item.x >= splitX);
+
+    return [
+        ...groupTextItemsIntoLines(leftItems),
+        ...groupTextItemsIntoLines(rightItems)
+    ];
+};
+
 const countImages = async (page) => {
     try {
         const operatorList = await page.getOperatorList();
@@ -38,6 +52,19 @@ const countImages = async (page) => {
         return operatorList.fnArray.filter((fn) => imageOps.has(fn)).length;
     } catch {
         return 0;
+    }
+};
+
+const extractPageLinks = async (page) => {
+    try {
+        const annotations = await page.getAnnotations();
+        if (!Array.isArray(annotations)) return [];
+
+        return annotations
+            .filter((annot) => annot?.subtype === 'Link' && typeof annot.url === 'string' && annot.url.trim())
+            .map((annot) => annot.url.trim());
+    } catch {
+        return [];
     }
 };
 
@@ -72,10 +99,16 @@ const analyzePageLayout = async (page, pageIndex) => {
     const overlappingColumnRows = [...yBuckets.values()].filter((bucket) => bucket.left > 0 && bucket.right > 0).length;
     const twoColumnCandidate = overlappingColumnRows >= 6 && leftItems.length > 8 && rightItems.length > 8;
     const possibleSidebar = leftItems.length > rightItems.length * 0.35 && middleItems.length < items.length * 0.25 && rightItems.length > 20;
-    const imageCount = await countImages(page);
+    const [imageCount, links] = await Promise.all([
+        countImages(page),
+        extractPageLinks(page)
+    ]);
     const averageLineLength = lines.length
         ? lines.reduce((sum, line) => sum + line.length, 0) / lines.length
         : 0;
+    const optimizationLines = twoColumnCandidate
+        ? extractColumnAwareLines(items, pageWidth)
+        : lines;
 
     return {
         page: pageIndex,
@@ -84,11 +117,13 @@ const analyzePageLayout = async (page, pageIndex) => {
         textItems: items.length,
         lines: lines.length,
         imageCount,
+        links,
         twoColumnCandidate,
         possibleSidebar,
         overlappingColumnRows,
         averageLineLength: round(averageLineLength),
-        text: lines.join('\n')
+        text: lines.join('\n'),
+        optimizationText: optimizationLines.join('\n')
     };
 };
 
@@ -105,13 +140,17 @@ const detectSections = (text) => {
     };
 };
 
-const summarizeLayout = (pages, text) => {
+export const summarizeLayout = (pages, text, totalPageCount = pages.length) => {
     const sections = detectSections(text);
     const imageCount = pages.reduce((sum, page) => sum + page.imageCount, 0);
     const likelyTwoColumns = pages.some((page) => page.twoColumnCandidate);
     const possibleSidebar = pages.some((page) => page.possibleSidebar);
+    const links = [...new Set(pages.flatMap((page) => page.links || []))];
     const warnings = [];
 
+    if (totalPageCount > pages.length) {
+        warnings.push(`O PDF possui ${totalPageCount} páginas; apenas as ${pages.length} primeiras foram analisadas.`);
+    }
     if (likelyTwoColumns) warnings.push('Possível layout em duas colunas detectado pela distribuição horizontal do texto.');
     if (possibleSidebar) warnings.push('Possível sidebar detectada em uma ou mais páginas.');
     if (imageCount > 0) warnings.push(`${imageCount} imagem(ns) detectada(s) no PDF.`);
@@ -120,8 +159,10 @@ const summarizeLayout = (pages, text) => {
     if (!sections.skills) warnings.push('Seção de habilidades/competências não identificada.');
 
     return {
-        pageCount: pages.length,
+        pageCount: totalPageCount,
+        parsedPageCount: pages.length,
         imageCount,
+        links,
         likelyTwoColumns,
         possibleSidebar,
         sections,
@@ -129,31 +170,63 @@ const summarizeLayout = (pages, text) => {
         pages: pages.map((page) => {
             const pageSummary = { ...page };
             delete pageSummary.text;
+            delete pageSummary.optimizationText;
             return pageSummary;
         })
     };
 };
 
+const appendMissingLinks = (text, links = []) => {
+    const missingLinks = links.filter((url) => url && !text.includes(url));
+    if (!missingLinks.length) return text;
+    return `${text}\n\nLINKS EXTRAÍDOS DAS ANOTAÇÕES DO PDF:\n${missingLinks.join('\n')}`.trim();
+};
+
 export const extractResumeFromPdf = async (file) => {
     try {
         const arrayBuffer = await file.arrayBuffer();
+        const headerBytes = new Uint8Array(arrayBuffer.slice(0, 5));
+        const headerText = String.fromCharCode(...headerBytes);
+        if (headerText !== '%PDF-') {
+            throw new Error('O arquivo selecionado não é um PDF válido.');
+        }
+
         const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
         const pdf = await loadingTask.promise;
 
+        const pagesToRead = Math.min(pdf.numPages, MAX_PAGES_TO_PARSE);
         const pages = [];
-        for (let i = 1; i <= pdf.numPages; i++) {
+        for (let i = 1; i <= pagesToRead; i++) {
             const page = await pdf.getPage(i);
             pages.push(await analyzePageLayout(page, i));
         }
 
-        const text = pages.map((page) => page.text).join('\n\n').trim();
+        const rawText = pages.map((page) => page.text).join('\n\n').trim();
+        if (rawText.replace(/\s+/g, '').length < MIN_EXTRACTABLE_CHARS) {
+            throw new Error(
+                'Nenhum texto legível foi encontrado neste PDF. Ele parece ser escaneado ou gerado como imagem, o que impede a leitura por sistemas ATS. Exporte uma versão com texto selecionável.'
+            );
+        }
+
+        const metadata = summarizeLayout(pages, rawText, pdf.numPages);
+        const text = appendMissingLinks(rawText, metadata.links);
+        const rawOptimizationText = pages.map((page) => page.optimizationText).join('\n\n').trim();
+        const optimizationText = appendMissingLinks(rawOptimizationText || rawText, metadata.links);
+
         return {
             text,
-            metadata: summarizeLayout(pages, text)
+            optimizationText,
+            metadata
         };
     } catch (error) {
-        console.error("Erro ao extrair texto do PDF:", error);
-        throw new Error("Não foi possível ler o conteúdo do arquivo PDF.");
+        console.error('Erro ao extrair texto do PDF:', error);
+        if (error instanceof Error && (
+            error.message.includes('escaneado') ||
+            error.message.includes('PDF válido')
+        )) {
+            throw error;
+        }
+        throw new Error('Não foi possível ler o conteúdo do arquivo PDF.');
     }
 };
 

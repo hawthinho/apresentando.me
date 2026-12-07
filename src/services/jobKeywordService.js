@@ -45,14 +45,22 @@ const normalizeCommonVariants = (value) => normalizeSearchText(value)
     .replace(/\bsquads\b/g, 'squad')
     .replace(/[./]+/g, '');
 
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const containsBoundedTerm = (haystack, needle) => {
+    if (!haystack || !needle) return false;
+    const pattern = new RegExp(`(?:^|[^a-z0-9+#])${escapeRegExp(needle)}(?:$|[^a-z0-9+#])`);
+    return pattern.test(haystack);
+};
+
 const keywordMatches = (text, keyword) => {
     const normalizedText = normalizeSearchText(text);
     const normalizedKeyword = normalizeSearchText(keyword);
     if (!normalizedText || !normalizedKeyword) return false;
-    if (normalizedText.includes(normalizedKeyword)) return true;
+    if (containsBoundedTerm(normalizedText, normalizedKeyword)) return true;
 
-    return normalizeComparable(text).includes(normalizeComparable(keyword)) ||
-        normalizeCommonVariants(text).includes(normalizeCommonVariants(keyword));
+    return containsBoundedTerm(normalizeComparable(text), normalizeComparable(keyword)) ||
+        containsBoundedTerm(normalizeCommonVariants(text), normalizeCommonVariants(keyword));
 };
 
 const getKeywordKey = (keyword) => normalizeComparable(keyword);

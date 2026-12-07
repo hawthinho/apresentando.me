@@ -17,57 +17,25 @@ export class ErrorBoundary extends React.Component {
     render() {
         if (this.state.hasError) {
             return (
-                <div style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    minHeight: '100vh',
-                    padding: '2rem',
-                    background: 'var(--surface-page, #F5F5F7)',
-                    fontFamily: 'Figtree, sans-serif',
-                    textAlign: 'center',
-                    gap: '1rem'
-                }}>
-                    <div style={{
-                        width: '64px',
-                        height: '64px',
-                        borderRadius: '50%',
-                        background: 'rgba(239, 68, 68, 0.1)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        marginBottom: '0.5rem'
-                    }}>
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#EF4444" strokeWidth="2">
-                            <circle cx="12" cy="12" r="10" />
-                            <line x1="15" y1="9" x2="9" y2="15" />
-                            <line x1="9" y1="9" x2="15" y2="15" />
-                        </svg>
+                <div className="min-h-screen bg-background text-foreground font-jetbrains flex items-center justify-center p-6">
+                    <div className="w-full max-w-lg bg-white border-4 border-foreground p-8 shadow-[10px_10px_0px_0px_rgba(212,255,0,1)] flex flex-col gap-5">
+                        <span className="inline-block self-start bg-destructive text-destructive-foreground border-2 border-foreground px-3 py-1 text-[10px] font-black uppercase tracking-widest">
+                            Falha inesperada
+                        </span>
+                        <h1 className="font-space font-black text-3xl md:text-4xl uppercase tracking-tighter leading-none">
+                            Algo deu errado.
+                        </h1>
+                        <p className="text-sm font-bold uppercase text-muted-foreground leading-relaxed">
+                            Ocorreu um erro inesperado na interface. Recarregue a página para retomar o fluxo com segurança.
+                        </p>
+                        <button
+                            type="button"
+                            onClick={() => window.location.reload()}
+                            className="mt-2 h-14 px-6 bg-primary text-foreground border-4 border-foreground font-jetbrains font-black uppercase text-sm shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:bg-foreground hover:text-primary active:translate-y-1 active:translate-x-1 active:shadow-none transition-all"
+                        >
+                            Recarregar página
+                        </button>
                     </div>
-                    <h1 style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary, #1A1A1A)', margin: 0 }}>
-                        Algo deu errado
-                    </h1>
-                    <p style={{ fontSize: '1rem', color: 'var(--text-secondary, #6B7280)', maxWidth: '400px', margin: 0 }}>
-                        Ocorreu um erro inesperado. Por favor, recarregue a página para tentar novamente.
-                    </p>
-                    <button
-                        onClick={() => window.location.reload()}
-                        style={{
-                            marginTop: '0.5rem',
-                            padding: '0.75rem 1.5rem',
-                            background: 'var(--action-strong, #0F766E)',
-                            color: '#fff',
-                            border: 'none',
-                            borderRadius: '8px',
-                            fontSize: '1rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            fontFamily: 'inherit'
-                        }}
-                    >
-                        Recarregar página
-                    </button>
                 </div>
             );
         }

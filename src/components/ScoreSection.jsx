@@ -6,13 +6,38 @@ const getProbColor = (p) => {
     return 'text-destructive';
 };
 
-export const ScoreSection = ({ score, probability, reason }) => {
+export const ScoreSection = ({ score, probability, reason, pdfMetadata = null }) => {
     const radius = 70;
     const circumference = 2 * Math.PI * radius;
     const normalizedScore = Math.max(0, Math.min(100, score || 0));
     const offset = circumference * (1 - normalizedScore / 100);
 
     const getStrokeColor = (s) => s >= 80 ? 'stroke-primary' : s >= 50 ? 'stroke-orange-500' : 'stroke-destructive';
+
+    const atsReadingOk = normalizedScore >= 75 && probability !== 'Baixa';
+    const structureWarnings = pdfMetadata?.warnings || [];
+    const structureOk = pdfMetadata
+        ? !pdfMetadata.likelyTwoColumns && !pdfMetadata.possibleSidebar && structureWarnings.length === 0
+        : normalizedScore >= 70;
+
+    const statusChecks = [
+        {
+            ok: atsReadingOk,
+            label: normalizedScore >= 85
+                ? 'Alta legibilidade para parsers ATS'
+                : normalizedScore >= 65
+                    ? 'Leitura ATS parcial com ajustes recomendados'
+                    : 'Alto risco de falha na leitura por robôs ATS'
+        },
+        {
+            ok: structureOk,
+            label: pdfMetadata?.likelyTwoColumns || pdfMetadata?.possibleSidebar
+                ? 'Possível layout em colunas ou sidebar detectado'
+                : structureOk
+                    ? 'Estrutura linear compatível identificada'
+                    : 'Estrutura pede revisão de seções ou formatação'
+        }
+    ];
 
     return (
         <div className="flex flex-col md:flex-row gap-6 lg:gap-10 w-full">
@@ -71,18 +96,18 @@ export const ScoreSection = ({ score, probability, reason }) => {
                 </div>
 
                 <div className="mt-8 flex flex-col gap-3 z-10">
-                    <div className="flex items-center gap-3 font-jetbrains text-xs font-bold uppercase">
-                        <div className="bg-primary text-foreground p-1 border-2 border-background">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                    {statusChecks.map((check) => (
+                        <div key={check.label} className="flex items-center gap-3 font-jetbrains text-xs font-bold uppercase">
+                            <div className={`p-1 border-2 border-background shrink-0 ${check.ok ? 'bg-primary text-foreground' : 'bg-destructive text-destructive-foreground'}`}>
+                                {check.ok ? (
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                ) : (
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                                )}
+                            </div>
+                            <span>{check.label}</span>
                         </div>
-                        Leitura ATS perfeita
-                    </div>
-                    <div className="flex items-center gap-3 font-jetbrains text-xs font-bold uppercase">
-                        <div className="bg-primary text-foreground p-1 border-2 border-background">
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        </div>
-                        Estrutura padrão identificada
-                    </div>
+                    ))}
                 </div>
             </div>
         </div>

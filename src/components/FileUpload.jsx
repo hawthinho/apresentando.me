@@ -15,7 +15,9 @@ export const FileUpload = ({ file, onFileSelect }) => {
 
     const validateFile = (f) => {
         if (!f) return false;
-        if (f.type !== 'application/pdf') {
+        const isPdfMime = f.type === 'application/pdf' || f.type === 'application/x-pdf';
+        const isPdfExtension = typeof f.name === 'string' && f.name.toLowerCase().endsWith('.pdf');
+        if (!isPdfMime && !(f.type === '' && isPdfExtension) && !isPdfExtension) {
             setError('FORMATO INVÁLIDO: APENAS ARQUIVOS .PDF');
             return false;
         }
@@ -69,7 +71,7 @@ export const FileUpload = ({ file, onFileSelect }) => {
             <div
                 ref={dropRef}
                 className={`
-                    w-full flex-1 flex flex-col relative overflow-hidden cursor-pointer
+                    w-full flex-1 flex flex-col relative overflow-hidden ${!file ? 'cursor-pointer' : ''}
                     transition-all duration-300 ease-out min-h-[260px] md:min-h-[300px] lg:min-h-[360px]
                     focus-within:ring-4 focus-within:ring-primary
                     ${error
@@ -86,24 +88,19 @@ export const FileUpload = ({ file, onFileSelect }) => {
                 onDragOver={handleDrag}
                 onDrop={handleDrop}
                 onClick={!file ? onButtonClick : undefined}
-                role="button"
-                tabIndex={0}
-                aria-label="Upload de currículo em PDF"
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onButtonClick(); }}
+                role={!file ? 'button' : undefined}
+                tabIndex={!file ? 0 : undefined}
+                aria-label={!file ? 'Upload de currículo em PDF' : undefined}
+                onKeyDown={!file ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onButtonClick();
+                    }
+                } : undefined}
             >
                 {/* Scanner line: empty state only */}
                 {!file && !dragActive && (
-                    <>
-                        <div className="absolute top-0 left-0 w-full h-[3px] bg-primary z-20 opacity-40" style={{ animation: 'scanner 4s cubic-bezier(0.4,0,0.2,1) infinite' }} />
-                        <style>{`
-                            @keyframes scanner {
-                                0% { top: 0%; opacity: 0; }
-                                8% { opacity: 0.6; }
-                                92% { opacity: 0.6; }
-                                100% { top: 100%; opacity: 0; }
-                            }
-                        `}</style>
-                    </>
+                    <div className="absolute top-0 left-0 w-full h-[3px] bg-primary z-20 opacity-40 animate-scanner" />
                 )}
 
                 {/* Corner stamp */}

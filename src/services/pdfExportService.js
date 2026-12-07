@@ -1,19 +1,17 @@
 import { jsPDF } from 'jspdf';
-import { getContactItemLink, splitContactItems } from './contactLinkService.js';
+import { getContactItemLink, normalizeExternalUrl, splitContactItems } from './contactLinkService.js';
 
 /**
  * Professional Resume PDF Export Service
- * Creates beautifully formatted PDF resumes with proper typography and structure
+ * Creates ATS-friendly PDF resumes directly from structured resumeData (with plain-text fallback).
  */
 
-// ATS classic palette: keep the exported resume plain, high-contrast and parser-friendly.
 const colors = {
     textPrimary: '#111111',
     textSecondary: '#333333',
     border: '#555555'
 };
 
-// Resume section patterns to detect
 const sectionPatterns = [
     { regex: /^(resumo|resumo profissional|sobre mim|objetivo|perfil|summary|profile|about)/i, type: 'summary' },
     { regex: /^(experiência|experiência profissional|experiências|experience|work experience|employment)/i, type: 'experience' },
@@ -25,21 +23,16 @@ const sectionPatterns = [
     { regex: /^(contato|contact|informações de contato)/i, type: 'contact' },
 ];
 
-/**
- * Parse resume content into structured sections
- */
 const parseResumeContent = (content) => {
-    const lines = content.split('\n').filter(line => line.trim() !== '');
+    const lines = String(content || '').split('\n').filter(line => line.trim() !== '');
     const sections = [];
     let currentSection = { type: 'header', title: '', items: [] };
     let candidateName = '';
     let contactInfo = [];
 
-    // First pass: identify candidate name (usually first non-empty line)
     for (const line of lines) {
         const trimmed = line.trim();
         if (trimmed && !sectionPatterns.some(p => p.regex.test(trimmed))) {
-            // Check if it looks like a name (no special chars, not too long)
             if (trimmed.length < 50 && !trimmed.includes(':') && !trimmed.startsWith('-') && !trimmed.startsWith('•')) {
                 candidateName = trimmed;
                 break;
@@ -48,17 +41,12 @@ const parseResumeContent = (content) => {
     }
 
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        const trimmed = line.trim();
-
-        // Skip empty lines
+        const trimmed = lines[i].trim();
         if (!trimmed) continue;
 
-        // Check if this is a section header
         const sectionMatch = sectionPatterns.find(p => p.regex.test(trimmed));
 
         if (sectionMatch) {
-            // Save previous section if it has content
             if (currentSection.items.length > 0 || currentSection.title) {
                 sections.push(currentSection);
             }
@@ -68,23 +56,16 @@ const parseResumeContent = (content) => {
                 items: []
             };
         } else if (trimmed === candidateName && sections.length === 0) {
-            // This is the name, skip it for now (we'll handle it separately)
             continue;
         } else if (sections.length === 0 && currentSection.type === 'header') {
-            // This is contact/header info (before first section)
-            if (trimmed.includes('@') || trimmed.includes('linkedin') ||
-                trimmed.includes('github') || trimmed.match(/[\d\-+()]{8,}/)) {
-                contactInfo.push(trimmed);
-            } else if (trimmed !== candidateName) {
+            if (trimmed !== candidateName) {
                 contactInfo.push(trimmed);
             }
         } else {
-            // Regular content line
             currentSection.items.push(trimmed);
         }
     }
 
-    // Don't forget the last section
     if (currentSection.items.length > 0 || currentSection.title) {
         sections.push(currentSection);
     }
@@ -92,37 +73,23 @@ const parseResumeContent = (content) => {
     return { candidateName, contactInfo, sections };
 };
 
-/**
- * Check if line is a bullet point
- */
-const isBulletPoint = (text) => {
-    return text.startsWith('-') || text.startsWith('•') || text.startsWith('*') ||
-        text.match(/^\d+[.)]\s/) || text.startsWith('→') || text.startsWith('▪');
-};
+const isBulletPoint = (text) => (
+    text.startsWith('-') || text.startsWith('•') || text.startsWith('*') ||
+    Boolean(text.match(/^\d+[.)]\s/)) || text.startsWith('→') || text.startsWith('▪')
+);
 
-/**
- * Remove markdown formatting (bold markers) from text
- */
-const cleanMarkdown = (text) => {
-    return text.replace(/\*\*/g, ''); // Remove ** markers for bold
-};
+const cleanMarkdown = (text) => String(text || '').replace(/\*\*/g, '');
 
-/**
- * Clean bullet point text
- */
-const cleanBulletText = (text) => {
-    return cleanMarkdown(text.replace(/^[-•*→▪]\s*/, '').replace(/^\d+[.)]\s*/, '').trim());
-};
+const cleanBulletText = (text) => (
+    cleanMarkdown(text.replace(/^[-•*→▪]\s*/, '').replace(/^\d+[.)]\s*/, '').trim())
+);
 
-/**
- * Check if line looks like a job/education title (company, date, etc.)
- */
-const isSubheading = (text) => {
-    // Contains date patterns or | separator
+const isSubheading = (text, sectionType) => {
+    if (!['experience', 'education', 'projects'].includes(sectionType)) return false;
     return text.includes('|') ||
-        text.match(/\d{4}/) ||
-        text.match(/\d{2}\/\d{4}/) ||
-        text.includes(' - ') && text.match(/\d{2,4}/);
+        Boolean(text.match(/\d{4}/)) ||
+        Boolean(text.match(/\d{2}\/\d{4}/)) ||
+        (text.includes(' - ') && Boolean(text.match(/\d{2,4}/)));
 };
 
 const drawLinkedText = (doc, text, x, y, link = '') => {
@@ -167,11 +134,395 @@ const drawContactInfo = (doc, contactInfo, contactOptions, marginLeft, contentWi
     return currentY;
 };
 
-/**
- * Generate professional PDF from resume content
- */
-export const generateResumePDF = (content, filename = 'curriculo_otimizado.pdf', coverLetterContent = null, options = {}) => {
+const isStructuredResumeData = (source) => (
+    Boolean(source) && typeof source === 'object' && !Array.isArray(source) && (
+        'contact' in source || 'experiences' in source || 'summary' in source
+    )
+);
+
+const renderStructuredResume = (doc, resumeData, layout) => {
+    const {
+        pageWidth,
+        marginLeft,
+        marginRight,
+        contentWidth,
+        getY,
+        setY,
+        checkPageBreak
+    } = layout;
+
+    const contact = resumeData.contact || {};
+    const experiences = Array.isArray(resumeData.experiences) ? resumeData.experiences : [];
+    const projects = Array.isArray(resumeData.projects) ? resumeData.projects : [];
+    const education = Array.isArray(resumeData.education) ? resumeData.education : [];
+    const skills = {
+        hard: Array.isArray(resumeData.skills?.hard) ? resumeData.skills.hard.filter(Boolean) : [],
+        soft: Array.isArray(resumeData.skills?.soft) ? resumeData.skills.soft.filter(Boolean) : []
+    };
+    const certificates = Array.isArray(resumeData.certificates) ? resumeData.certificates : [];
+    const languages = Array.isArray(resumeData.languages) ? resumeData.languages : [];
+
+    const drawSectionHeader = (title) => {
+        checkPageBreak(16);
+        doc.setFontSize(10.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(colors.textPrimary);
+        doc.text(title.toUpperCase(), marginLeft, getY());
+        setY(getY() + 2.5);
+
+        doc.setDrawColor(colors.border);
+        doc.setLineWidth(0.2);
+        doc.line(marginLeft, getY(), pageWidth - marginRight, getY());
+        setY(getY() + 5);
+    };
+
+    const drawParagraph = (text, lineHeight = 4.5, afterGap = 2) => {
+        const cleaned = cleanMarkdown(text).trim();
+        if (!cleaned) return;
+        doc.setFontSize(10);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(colors.textPrimary);
+        const lines = doc.splitTextToSize(cleaned, contentWidth);
+        for (const line of lines) {
+            checkPageBreak(lineHeight);
+            doc.text(line, marginLeft, getY());
+            setY(getY() + lineHeight);
+        }
+        setY(getY() + afterGap);
+    };
+
+    const drawSubheading = (text) => {
+        const cleaned = cleanMarkdown(text).trim();
+        if (!cleaned) return;
+        setY(getY() + 1.5);
+        checkPageBreak(10);
+        doc.setFontSize(10);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(colors.textPrimary);
+        const lines = doc.splitTextToSize(cleaned, contentWidth);
+        for (const line of lines) {
+            checkPageBreak(4.5);
+            doc.text(line, marginLeft, getY());
+            setY(getY() + 4.5);
+        }
+        setY(getY() + 1);
+    };
+
+    const drawBullet = (text) => {
+        const cleaned = cleanBulletText(text);
+        if (!cleaned) return;
+        doc.setFontSize(10);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(colors.textPrimary);
+
+        const bulletLines = doc.splitTextToSize(cleaned, contentWidth - 10);
+        const lineHeight = 4.5;
+        checkPageBreak(lineHeight + 1);
+
+        doc.setFillColor(colors.textPrimary);
+        doc.circle(marginLeft + 2, getY() - 1.5, 0.8, 'F');
+
+        for (let j = 0; j < bulletLines.length; j++) {
+            if (j > 0) checkPageBreak(lineHeight);
+            doc.text(bulletLines[j], marginLeft + 6, getY());
+            setY(getY() + lineHeight);
+        }
+        setY(getY() + 1);
+    };
+
+    // Header: Name
+    if (contact.name) {
+        doc.setFontSize(18);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(colors.textPrimary);
+        doc.text(cleanMarkdown(contact.name), marginLeft, getY());
+        setY(getY() + 6);
+    }
+
+    // Header: Contact
+    const contactParts = [
+        contact.email,
+        contact.phone,
+        contact.linkedin,
+        contact.portfolio,
+        contact.location
+    ].filter(Boolean);
+
+    if (contactParts.length > 0) {
+        doc.setFontSize(8.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(colors.textPrimary);
+        setY(drawContactInfo(doc, contactParts, contact, marginLeft, contentWidth, getY()) + 2);
+    }
+
+    // Summary
+    if (resumeData.summary?.trim()) {
+        drawSectionHeader('Resumo Profissional');
+        const summaryParagraphs = String(resumeData.summary).split(/\n+/).map(p => p.trim()).filter(Boolean);
+        summaryParagraphs.forEach((paragraph) => drawParagraph(paragraph));
+        setY(getY() + 3);
+    }
+
+    // Experience
+    if (experiences.length > 0) {
+        drawSectionHeader('Experiência Profissional');
+        experiences.forEach((exp) => {
+            const period = [exp.startDate, exp.endDate].filter(Boolean).join(' - ');
+            const heading = [exp.role, exp.company, period].filter(Boolean).join(' | ');
+            drawSubheading(heading);
+            (exp.bullets || []).filter(Boolean).forEach((bullet) => drawBullet(bullet));
+            setY(getY() + 1.5);
+        });
+        setY(getY() + 2);
+    }
+
+    // Projects
+    if (projects.length > 0) {
+        drawSectionHeader('Projetos');
+        projects.forEach((project) => {
+            if (project.name) {
+                drawSubheading(project.name);
+            }
+            if (project.url) {
+                const urlText = cleanMarkdown(project.url).trim();
+                const link = normalizeExternalUrl(urlText);
+                checkPageBreak(5);
+                doc.setFontSize(9);
+                doc.setFont('helvetica', 'normal');
+                doc.setTextColor(colors.textSecondary);
+                drawLinkedText(doc, urlText, marginLeft, getY(), link);
+                setY(getY() + 4.5);
+            }
+            if (project.description) {
+                drawParagraph(project.description, 4.5, 1.5);
+            }
+            (project.bullets || []).filter(Boolean).forEach((bullet) => drawBullet(bullet));
+            setY(getY() + 1.5);
+        });
+        setY(getY() + 2);
+    }
+
+    // Education
+    if (education.length > 0) {
+        drawSectionHeader('Formação Acadêmica');
+        education.forEach((edu) => {
+            const heading = [edu.degree, edu.institution, edu.year].filter(Boolean).join(' | ');
+            drawSubheading(heading);
+            (edu.details || []).filter(Boolean).forEach((detail) => drawBullet(detail));
+        });
+        setY(getY() + 3);
+    }
+
+    // Skills
+    if (skills.hard.length > 0 || skills.soft.length > 0) {
+        drawSectionHeader('Competências');
+        const drawSkillRow = (label, list) => {
+            if (!list.length) return;
+            checkPageBreak(8);
+            doc.setFontSize(10);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(colors.textPrimary);
+            const labelWidth = doc.getTextWidth(`${label}: `);
+            doc.text(`${label}:`, marginLeft, getY());
+
+            doc.setFont('helvetica', 'normal');
+            const skillsText = cleanMarkdown(list.join(', '));
+            const firstLineOptions = doc.splitTextToSize(skillsText, Math.max(40, contentWidth - labelWidth));
+            if (firstLineOptions.length > 0 && firstLineOptions[0]) {
+                doc.text(firstLineOptions[0], marginLeft + labelWidth, getY());
+            }
+            setY(getY() + 5);
+
+            for (let j = 1; j < firstLineOptions.length; j++) {
+                checkPageBreak(5);
+                doc.text(firstLineOptions[j], marginLeft, getY());
+                setY(getY() + 5);
+            }
+            setY(getY() + 2);
+        };
+
+        drawSkillRow('Hard Skills', skills.hard);
+        drawSkillRow('Soft Skills', skills.soft);
+        setY(getY() + 2);
+    }
+
+    // Certificates
+    if (certificates.length > 0) {
+        drawSectionHeader('Certificados e Cursos');
+        certificates.forEach((cert) => {
+            const line = [cert.name, cert.institution, cert.year].filter(Boolean).join(' | ');
+            drawBullet(line);
+        });
+        setY(getY() + 3);
+    }
+
+    // Languages
+    if (languages.length > 0) {
+        drawSectionHeader('Idiomas');
+        languages.forEach((lang) => {
+            const line = [lang.language, lang.level].filter(Boolean).join(': ');
+            drawBullet(line);
+        });
+        setY(getY() + 2);
+    }
+};
+
+const renderTextResume = (doc, content, contactOptions, layout) => {
+    const {
+        pageWidth,
+        marginLeft,
+        marginRight,
+        contentWidth,
+        getY,
+        setY,
+        checkPageBreak
+    } = layout;
+
     const parsed = parseResumeContent(content);
+
+    if (parsed.candidateName) {
+        doc.setFontSize(18);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(colors.textPrimary);
+        doc.text(parsed.candidateName, marginLeft, getY());
+        setY(getY() + 6);
+    }
+
+    if (parsed.contactInfo.length > 0) {
+        doc.setFontSize(8.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(colors.textPrimary);
+        setY(drawContactInfo(doc, parsed.contactInfo, contactOptions, marginLeft, contentWidth, getY()) + 2);
+    }
+
+    for (const section of parsed.sections) {
+        if (section.type === 'header') continue;
+
+        checkPageBreak(16);
+
+        doc.setFontSize(10.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(colors.textPrimary);
+        doc.text(section.title.toUpperCase(), marginLeft, getY());
+        setY(getY() + 2.5);
+
+        doc.setDrawColor(colors.border);
+        doc.setLineWidth(0.2);
+        doc.line(marginLeft, getY(), pageWidth - marginRight, getY());
+        setY(getY() + 5);
+
+        let previousWasSubheading = false;
+
+        for (let i = 0; i < section.items.length; i++) {
+            const item = section.items[i];
+            checkPageBreak(12);
+
+            if (section.type === 'skills') {
+                const skillLabelMatch = item.match(/^\[?(hard skills|soft skills|technical skills|ferramentas|tecnologias|idiomas)\]?[:\s]*/i);
+
+                if (skillLabelMatch) {
+                    const rawLabel = skillLabelMatch[1];
+                    const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1).toLowerCase();
+                    const skillsList = item.substring(skillLabelMatch[0].length).trim();
+
+                    checkPageBreak(8);
+                    doc.setFontSize(10);
+                    doc.setFont('helvetica', 'bold');
+                    doc.setTextColor(colors.textPrimary);
+                    const labelWidth = doc.getTextWidth(label + ': ');
+                    doc.text(label + ':', marginLeft, getY());
+
+                    doc.setFont('helvetica', 'normal');
+                    const skillsLines = doc.splitTextToSize(cleanMarkdown(skillsList), Math.max(40, contentWidth - labelWidth));
+                    if (skillsLines.length > 0 && skillsLines[0]) {
+                        doc.text(skillsLines[0], marginLeft + labelWidth, getY());
+                    }
+                    setY(getY() + 5);
+
+                    for (let j = 1; j < skillsLines.length; j++) {
+                        checkPageBreak(5);
+                        doc.text(skillsLines[j], marginLeft, getY());
+                        setY(getY() + 5);
+                    }
+                    setY(getY() + 2);
+                } else {
+                    doc.setFontSize(10);
+                    doc.setFont('helvetica', 'normal');
+                    doc.setTextColor(colors.textPrimary);
+                    const textLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
+                    for (const line of textLines) {
+                        checkPageBreak(5);
+                        doc.text(line, marginLeft, getY());
+                        setY(getY() + 5);
+                    }
+                    setY(getY() + 2);
+                }
+                previousWasSubheading = false;
+                continue;
+            }
+
+            if (isBulletPoint(item)) {
+                const bulletText = cleanBulletText(item);
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'normal');
+                doc.setTextColor(colors.textPrimary);
+
+                const bulletLines = doc.splitTextToSize(bulletText, contentWidth - 10);
+                const lineHeight = 4.5;
+                checkPageBreak(lineHeight + 1);
+
+                doc.setFillColor(colors.textPrimary);
+                doc.circle(marginLeft + 2, getY() - 1.5, 0.8, 'F');
+
+                for (let j = 0; j < bulletLines.length; j++) {
+                    if (j > 0) checkPageBreak(lineHeight);
+                    doc.text(bulletLines[j], marginLeft + 6, getY());
+                    setY(getY() + lineHeight);
+                }
+                setY(getY() + 1);
+                previousWasSubheading = false;
+            } else if (isSubheading(item, section.type) || (section.type === 'experience' && !previousWasSubheading && i > 0)) {
+                setY(getY() + 2);
+                checkPageBreak(10);
+
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'bold');
+                doc.setTextColor(colors.textPrimary);
+
+                const subLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
+                for (const line of subLines) {
+                    checkPageBreak(4.5);
+                    doc.text(line, marginLeft, getY());
+                    setY(getY() + 4.5);
+                }
+                setY(getY() + 1);
+                previousWasSubheading = true;
+            } else {
+                doc.setFontSize(10);
+                doc.setFont('helvetica', 'normal');
+                doc.setTextColor(colors.textPrimary);
+
+                const textLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
+                const lineHeight = 4.5;
+
+                for (const line of textLines) {
+                    checkPageBreak(lineHeight);
+                    doc.text(line, marginLeft, getY());
+                    setY(getY() + lineHeight);
+                }
+                setY(getY() + 2);
+                previousWasSubheading = false;
+            }
+        }
+
+        setY(getY() + 4);
+    }
+};
+
+/**
+ * Build jsPDF instance for resume (and optional cover letter) without triggering download
+ */
+export const buildResumePDF = (source, coverLetterContent = null, options = {}) => {
     const doc = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -188,9 +539,6 @@ export const generateResumePDF = (content, filename = 'curriculo_otimizado.pdf',
 
     let yPosition = marginTop;
 
-    /**
-     * Check and add new page if needed
-     */
     const checkPageBreak = (neededSpace = 15) => {
         if (yPosition + neededSpace > pageHeight - marginBottom) {
             doc.addPage();
@@ -200,13 +548,12 @@ export const generateResumePDF = (content, filename = 'curriculo_otimizado.pdf',
         return false;
     };
 
-    // ========== COVER LETTER ==========
     if (coverLetterContent) {
         doc.setFontSize(11);
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(colors.textPrimary);
-        
-        const paragraphs = coverLetterContent.split('\n\n').map(p => p.trim()).filter(Boolean);
+
+        const paragraphs = String(coverLetterContent).split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
         for (const p of paragraphs) {
             const textLines = doc.splitTextToSize(cleanMarkdown(p), contentWidth);
             const lineHeight = 6;
@@ -217,178 +564,45 @@ export const generateResumePDF = (content, filename = 'curriculo_otimizado.pdf',
             }
             yPosition += 6;
         }
-        
+
         doc.addPage();
         yPosition = marginTop;
     }
 
-    // ========== HEADER: Name ==========
-    if (parsed.candidateName) {
-        doc.setFontSize(18);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(colors.textPrimary);
-        doc.text(parsed.candidateName, marginLeft, yPosition);
-        yPosition += 6;
+    const layout = {
+        pageWidth,
+        pageHeight,
+        marginLeft,
+        marginRight,
+        marginTop,
+        marginBottom,
+        contentWidth,
+        getY: () => yPosition,
+        setY: (value) => { yPosition = value; },
+        checkPageBreak
+    };
+
+    const structuredData = isStructuredResumeData(source)
+        ? source
+        : isStructuredResumeData(options.resumeData)
+            ? options.resumeData
+            : null;
+
+    if (structuredData) {
+        renderStructuredResume(doc, structuredData, layout);
+    } else {
+        renderTextResume(doc, source, options.contact || {}, layout);
     }
 
-    // ========== HEADER: Contact Info ==========
-    if (parsed.contactInfo.length > 0) {
-        doc.setFontSize(8.5);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(colors.textPrimary);
+    return doc;
+};
 
-        yPosition = drawContactInfo(doc, parsed.contactInfo, options.contact || {}, marginLeft, contentWidth, yPosition);
-        yPosition += 2;
-    }
-
-    // ========== SECTIONS ==========
-    for (const section of parsed.sections) {
-        if (section.type === 'header') continue;
-
-        checkPageBreak(16);
-
-        // Section Title
-        doc.setFontSize(10.5);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(colors.textPrimary);
-        doc.text(section.title.toUpperCase(), marginLeft, yPosition);
-        yPosition += 2.5;
-
-        doc.setDrawColor(colors.border);
-        doc.setLineWidth(0.2);
-        doc.line(marginLeft, yPosition, pageWidth - marginRight, yPosition);
-        yPosition += 5;
-
-        // Section Content
-        let previousWasSubheading = false;
-
-        for (let i = 0; i < section.items.length; i++) {
-            const item = section.items[i];
-
-            checkPageBreak(12);
-
-            // Special handling for skills/competencies section
-            if (section.type === 'skills') {
-                // Check if line starts with skill category label (Hard Skills, Soft Skills, etc.)
-                // Matches patterns like: "Hard Skills:", "[Hard Skills]:", "HARD SKILLS Figma...", "Hard Skills Figma..."
-                const skillLabelMatch = item.match(/^\[?(hard skills|soft skills|technical skills|ferramentas|tecnologias|idiomas)\]?[:\s]*/i);
-
-                if (skillLabelMatch) {
-                    // Extract label and skills list
-                    const rawLabel = skillLabelMatch[1]; // Get the captured group (the label text)
-                    const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1).toLowerCase(); // Normalize to "Hard Skills"
-                    const skillsList = item.substring(skillLabelMatch[0].length).trim();
-
-                    checkPageBreak(8);
-
-                    // Draw label in bold
-                    doc.setFontSize(10);
-                    doc.setFont('helvetica', 'bold');
-                    doc.setTextColor(colors.textPrimary);
-                    const labelWidth = doc.getTextWidth(label + ': ');
-                    doc.text(label + ':', marginLeft, yPosition);
-
-                    // Draw skills list in normal weight
-                    doc.setFont('helvetica', 'normal');
-                    doc.setTextColor(colors.textPrimary);
-
-                    const skillsLines = doc.splitTextToSize(cleanMarkdown(skillsList), contentWidth - labelWidth);
-                    if (skillsLines.length > 0 && skillsLines[0]) {
-                        doc.text(skillsLines[0], marginLeft + labelWidth, yPosition);
-                    }
-                    yPosition += 5;
-
-                    // Handle wrapped lines
-                    for (let j = 1; j < skillsLines.length; j++) {
-                        checkPageBreak(5);
-                        doc.text(skillsLines[j], marginLeft, yPosition);
-                        yPosition += 5;
-                    }
-                    yPosition += 2;
-                } else {
-                    // Regular skill item (comma-separated list without label)
-                    doc.setFontSize(10);
-                    doc.setFont('helvetica', 'normal');
-                    doc.setTextColor(colors.textPrimary);
-
-                    const textLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
-                    for (const line of textLines) {
-                        checkPageBreak(5);
-                        doc.text(line, marginLeft, yPosition);
-                        yPosition += 5;
-                    }
-                    yPosition += 2;
-                }
-                previousWasSubheading = false;
-                continue;
-            }
-
-            if (isBulletPoint(item)) {
-                // Bullet point item
-                const bulletText = cleanBulletText(item);
-                doc.setFontSize(10);
-                doc.setFont('helvetica', 'normal');
-                doc.setTextColor(colors.textPrimary);
-
-                // Draw bullet
-                doc.setFillColor(colors.textPrimary);
-                doc.circle(marginLeft + 2, yPosition - 1.5, 0.8, 'F');
-
-                // Draw text with wrap
-                const bulletLines = doc.splitTextToSize(bulletText, contentWidth - 10);
-                const lineHeight = 4.5;
-
-                for (let j = 0; j < bulletLines.length; j++) {
-                    checkPageBreak(lineHeight);
-                    doc.text(bulletLines[j], marginLeft + 6, yPosition);
-                    yPosition += lineHeight;
-                }
-                yPosition += 1;
-                previousWasSubheading = false;
-
-            } else if (isSubheading(item) || (section.type === 'experience' && !previousWasSubheading && i > 0)) {
-                // Job title / Company / Date line
-                yPosition += 2;
-                checkPageBreak(10);
-
-                doc.setFontSize(10);
-                doc.setFont('helvetica', 'bold');
-                doc.setTextColor(colors.textPrimary);
-
-                const subLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
-                for (const line of subLines) {
-                    doc.text(line, marginLeft, yPosition);
-                    yPosition += 4.5;
-                }
-                yPosition += 1;
-                previousWasSubheading = true;
-
-            } else {
-                // Regular paragraph text
-                doc.setFontSize(10);
-                doc.setFont('helvetica', 'normal');
-                doc.setTextColor(colors.textPrimary);
-
-                const textLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
-                const lineHeight = 4.5;
-
-                for (const line of textLines) {
-                    checkPageBreak(lineHeight);
-                    doc.text(line, marginLeft, yPosition);
-                    yPosition += lineHeight;
-                }
-                yPosition += 2;
-                previousWasSubheading = false;
-            }
-        }
-
-        // Space after section
-        yPosition += 4;
-    }
-
-    // Save the PDF
+/**
+ * Generate and download professional PDF from resume content or structured resumeData
+ */
+export const generateResumePDF = (content, filename = 'curriculo_otimizado.pdf', coverLetterContent = null, options = {}) => {
+    const doc = buildResumePDF(content, coverLetterContent, options);
     doc.save(filename);
-
     return doc;
 };
 
@@ -415,8 +629,7 @@ export const generateCoverLetterPDF = (content, filename = 'carta_de_apresentaca
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(colors.textPrimary);
 
-    // Split content into paragraphs
-    const paragraphs = content.split('\\n\\n').map(p => p.trim()).filter(Boolean);
+    const paragraphs = String(content || '').split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
 
     for (const p of paragraphs) {
         const textLines = doc.splitTextToSize(cleanMarkdown(p), contentWidth);
@@ -430,11 +643,11 @@ export const generateCoverLetterPDF = (content, filename = 'carta_de_apresentaca
             doc.text(line, marginLeft, yPosition);
             yPosition += lineHeight;
         }
-        yPosition += 6; // Spacing between paragraphs
+        yPosition += 6;
     }
 
     doc.save(filename);
     return doc;
 };
 
-export default { generateResumePDF, generateCoverLetterPDF };
+export default { buildResumePDF, generateResumePDF, generateCoverLetterPDF };

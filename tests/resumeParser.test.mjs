@@ -131,3 +131,22 @@ test('formatCombinedToLatex inserts cover letter before resume body', () => {
     assert.ok(combined.indexOf('Prezados') < combined.indexOf('Resumo'));
     assert.match(combined, /\\newpage/);
 });
+
+test('LaTeX escaping handles backslashes without double-escaping braces and escapes carets in combined output', () => {
+    const latex = formatResumeToLatex({
+        ...resumeData,
+        summary: 'Caminho C:\\Users\\dev com 10^2 req/s.',
+        experiences: [
+            { role: 'Consultora', company: 'Beta', startDate: '2024', endDate: '2025', bullets: [] }
+        ]
+    });
+
+    assert.match(latex, /C:\\textbackslash\{\}Users\\textbackslash\{\}dev/);
+    assert.doesNotMatch(latex, /\\textbackslash\\\{\\\}/);
+    assert.match(latex, /10\\textasciicircum\{\}2/);
+    assert.doesNotMatch(latex, /\\begin\{itemize\}\s*\\end\{itemize\}/);
+
+    const combined = formatCombinedToLatex(latex, 'Escala 2^10.\n\nSegundo parágrafo.');
+    assert.match(combined, /2\\textasciicircum\{\}10/);
+    assert.match(combined, /Escala 2\\textasciicircum\{\}10\.\n\nSegundo parágrafo\./);
+});

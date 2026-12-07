@@ -90,3 +90,17 @@ test('settings service exposes the active AI descriptor for history badges', () 
         modelLabel: 'DeepSeek V4 Pro'
     });
 });
+
+test('settings service supports custom model overrides per provider', () => {
+    globalThis.localStorage = createStorage();
+
+    const saved = saveSettings({
+        provider: 'openrouter',
+        apiKeys: { openrouter: 'or-key' },
+        customModel: 'anthropic/claude-sonnet-4',
+        customModels: { openrouter: 'anthropic/claude-sonnet-4' }
+    });
+
+    assert.equal(getSelectedModelForSettings(saved), 'anthropic/claude-sonnet-4');
+    assert.equal(getActiveAiDescriptor(saved).modelId, 'anthropic/claude-sonnet-4');
+});

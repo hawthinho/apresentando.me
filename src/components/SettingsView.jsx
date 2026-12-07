@@ -1,23 +1,33 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { testProviderConnection } from '../services/aiService';
 import { getDefaultModelForProvider, getModelOption, getModelOptions, getProvider, getProviderList } from '../services/providerConfig';
 import { clearSettings, getSettings, saveSettings } from '../services/settingsService';
 
 export const SettingsView = ({ onBack }) => {
     const [settings, setSettings] = useState(getSettings());
     const [saved, setSaved] = useState(false);
+    const [showApiKey, setShowApiKey] = useState(false);
+    const [testStatus, setTestStatus] = useState({ state: 'idle', message: '' });
+    const savedTimerRef = useRef(null);
 
     const provider = getProvider(settings.provider);
     const modelOptions = getModelOptions(provider.id);
     const selectedModel = getModelOption(provider.id, settings.model);
     const currentApiKey = settings.apiKeys?.[provider.id] || '';
+    const currentCustomModel = settings.customModels?.[provider.id] || '';
 
     useEffect(() => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
+        return () => {
+            if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+        };
     }, []);
 
     const handleProviderChange = (providerId) => {
         const nextModel = settings.models?.[providerId] || getDefaultModelForProvider(providerId);
         const nextApiKey = settings.apiKeys?.[providerId] || '';
+        const nextCustomModel = settings.customModels?.[providerId] || '';
+        setTestStatus({ state: 'idle', message: '' });
         setSettings({
             ...settings,
             provider: providerId,
@@ -27,11 +37,13 @@ export const SettingsView = ({ onBack }) => {
             models: {
                 ...(settings.models || {}),
                 [providerId]: nextModel
-            }
+            },
+            customModel: nextCustomModel
         });
     };
 
     const handleModelChange = (modelId) => {
+        setTestStatus({ state: 'idle', message: '' });
         setSettings({
             ...settings,
             model: modelId,
@@ -42,7 +54,23 @@ export const SettingsView = ({ onBack }) => {
         });
     };
 
+    const handleCustomModelChange = (value) => {
+        setTestStatus({ state: 'idle', message: '' });
+        const nextCustomModels = { ...(settings.customModels || {}) };
+        if (value.trim()) {
+            nextCustomModels[provider.id] = value;
+        } else {
+            delete nextCustomModels[provider.id];
+        }
+        setSettings({
+            ...settings,
+            customModel: value,
+            customModels: nextCustomModels
+        });
+    };
+
     const handleApiKeyChange = (apiKey) => {
+        setTestStatus({ state: 'idle', message: '' });
         setSettings({
             ...settings,
             apiKey: provider.id === 'google' ? apiKey : '',
@@ -50,18 +78,41 @@ export const SettingsView = ({ onBack }) => {
         });
     };
 
+    const handleTestConnection = async () => {
+        const activeModel = currentCustomModel.trim() || selectedModel.id;
+        setTestStatus({ state: 'loading', message: `Testando ${provider.shortLabel} (${activeModel})...` });
+        try {
+            await testProviderConnection({
+                providerId: provider.id,
+                apiKey: currentApiKey,
+                model: activeModel
+            });
+            setTestStatus({
+                state: 'success',
+                message: `Conexão validada com ${provider.shortLabel} / ${activeModel}.`
+            });
+        } catch (error) {
+            setTestStatus({
+                state: 'error',
+                message: error.message || 'Não foi possível validar a chave de API.'
+            });
+        }
+    };
+
     const handleSave = (e) => {
         e.preventDefault();
         const savedSettings = saveSettings(settings);
         setSettings(savedSettings);
         setSaved(true);
-        setTimeout(() => setSaved(false), 3000);
+        if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+        savedTimerRef.current = setTimeout(() => setSaved(false), 3000);
     };
 
     const handleClearSettings = () => {
         if (window.confirm('Apagar a API Key ativa e os modelos salvos neste navegador?')) {
             setSettings(clearSettings());
             setSaved(false);
+            setTestStatus({ state: 'idle', message: '' });
         }
     };
 
@@ -77,6 +128,7 @@ export const SettingsView = ({ onBack }) => {
                     </h1>
                 </div>
                 <button
+                    type="button"
                     onClick={onBack}
                     className="self-start md:self-auto rounded-none bg-white hover:bg-muted text-foreground border-4 border-foreground font-jetbrains font-black uppercase shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] active:translate-y-1.5 active:translate-x-1.5 active:shadow-none transition-all flex items-center gap-3 h-14 px-8 shrink-0"
                 >
@@ -132,11 +184,12 @@ export const SettingsView = ({ onBack }) => {
                     <section className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-8 border-t-2 border-dashed border-foreground/30 pt-8">
                         <div className="flex flex-col gap-6">
                             <div className="flex flex-col gap-2">
-                                <label className="font-space font-black text-2xl uppercase tracking-tighter">
+                                <label htmlFor="settings-model-select" className="font-space font-black text-2xl uppercase tracking-tighter">
                                     Modelo
                                 </label>
                                 <div className="relative w-full">
                                     <select
+                                        id="settings-model-select"
                                         className="h-16 w-full border-4 border-foreground px-4 pr-12 font-jetbrains font-bold uppercase focus:outline-none focus:ring-4 focus:ring-primary/20 bg-background transition-shadow appearance-none cursor-pointer text-xs md:text-sm truncate"
                                         value={selectedModel.id}
                                         onChange={(e) => handleModelChange(e.target.value)}
@@ -164,10 +217,24 @@ export const SettingsView = ({ onBack }) => {
                                         Custo: {selectedModel.billing}
                                     </p>
                                 </div>
+
+                                <div className="mt-2 flex flex-col gap-2">
+                                    <label htmlFor="settings-custom-model" className="font-jetbrains font-black text-xs uppercase tracking-wider text-foreground">
+                                        ID de modelo customizado <span className="text-muted-foreground font-bold">(opcional)</span>
+                                    </label>
+                                    <input
+                                        id="settings-custom-model"
+                                        type="text"
+                                        placeholder={`Sobrescrever padrão (ex: ${selectedModel.id})`}
+                                        className="h-12 border-2 border-foreground px-4 font-jetbrains text-xs font-bold placeholder:text-muted-foreground focus:outline-none focus:ring-4 focus:ring-primary/20 bg-white"
+                                        value={currentCustomModel}
+                                        onChange={(e) => handleCustomModelChange(e.target.value)}
+                                    />
+                                </div>
                             </div>
 
                             <div className="flex flex-col gap-2">
-                                <label className="font-space font-black text-2xl uppercase tracking-tighter flex items-center gap-3">
+                                <label htmlFor="settings-api-key" className="font-space font-black text-2xl uppercase tracking-tighter flex items-center gap-3">
                                     {provider.apiKeyLabel}
                                     {!currentApiKey && <span className="w-3 h-3 bg-red-500 rounded-full animate-pulse" title="API Key é necessária"></span>}
                                 </label>
@@ -175,14 +242,51 @@ export const SettingsView = ({ onBack }) => {
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="shrink-0"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
                                     <span>Apenas a chave do provedor ativo fica salva no armazenamento local. Currículo e vaga são enviados somente ao provedor escolhido.</span>
                                 </div>
-                                <input
-                                    type="password"
-                                    placeholder={`Insira sua ${provider.apiKeyLabel}...`}
-                                    className="h-16 border-4 border-foreground px-4 font-jetbrains font-bold placeholder:text-muted-foreground focus:outline-none focus:ring-4 focus:ring-primary/20 focus:border-foreground"
-                                    value={currentApiKey}
-                                    onChange={(e) => handleApiKeyChange(e.target.value)}
-                                    required
-                                />
+                                <div className="flex gap-2">
+                                    <input
+                                        id="settings-api-key"
+                                        type={showApiKey ? 'text' : 'password'}
+                                        placeholder={`Insira sua ${provider.apiKeyLabel}...`}
+                                        className="h-16 flex-1 min-w-0 border-4 border-foreground px-4 font-jetbrains font-bold placeholder:text-muted-foreground focus:outline-none focus:ring-4 focus:ring-primary/20 focus:border-foreground"
+                                        value={currentApiKey}
+                                        onChange={(e) => handleApiKeyChange(e.target.value)}
+                                        required
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowApiKey((prev) => !prev)}
+                                        className="h-16 px-4 border-4 border-foreground bg-white hover:bg-muted font-jetbrains font-black uppercase text-xs shrink-0"
+                                        aria-label={showApiKey ? 'Ocultar chave de API' : 'Mostrar chave de API'}
+                                    >
+                                        {showApiKey ? 'Ocultar' : 'Mostrar'}
+                                    </button>
+                                </div>
+
+                                <div className="mt-2 flex flex-col gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={handleTestConnection}
+                                        disabled={!currentApiKey.trim() || testStatus.state === 'loading'}
+                                        className="self-start h-11 px-5 border-2 border-foreground bg-[#F4F4F0] hover:bg-primary text-foreground font-jetbrains font-black uppercase text-xs shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-0.5 active:translate-x-0.5 active:shadow-none disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                                    >
+                                        {testStatus.state === 'loading' ? 'Testando conexão...' : 'Testar API Key'}
+                                    </button>
+
+                                    {testStatus.message && (
+                                        <div
+                                            role="status"
+                                            className={`p-3 border-2 border-foreground font-jetbrains text-xs font-bold uppercase ${
+                                                testStatus.state === 'success'
+                                                    ? 'bg-primary text-foreground'
+                                                    : testStatus.state === 'error'
+                                                        ? 'bg-destructive text-destructive-foreground'
+                                                        : 'bg-muted text-foreground'
+                                            }`}
+                                        >
+                                            {testStatus.message}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         </div>
 

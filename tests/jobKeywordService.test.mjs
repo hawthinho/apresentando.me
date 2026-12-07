@@ -89,3 +89,18 @@ test('improveKeywordCoverage accepts common singular and plural keyword variants
 
     assert.match(enhanced.skills.hard.join(' | '), /APIs REST|Node\.js/);
 });
+
+test('extractImportantJobKeywords does not trigger substring false positives in Portuguese prose', () => {
+    const keywords = extractImportantJobKeywords(
+        'Buscamos profissional com experiência em gestão administrativa, interesse em resultados financeiros e fluxo digital da equipe com JavaScript.'
+    );
+
+    assert.equal(keywords.includes('IA'), false);
+    assert.equal(keywords.includes('UI'), false);
+    assert.equal(keywords.includes('UX'), false);
+    assert.equal(keywords.includes('Git'), false);
+    assert.equal(keywords.includes('REST'), false);
+    assert.equal(keywords.includes('Java'), false);
+    assert.equal(keywords.includes('Dados'), false);
+    assert.equal(keywords.includes('JavaScript'), true);
+});

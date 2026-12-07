@@ -6,7 +6,8 @@ import { StrengthsSection } from './StrengthsSection';
 import { ImprovementsSection } from './ImprovementsSection';
 import { OptimizationPromoCard } from './OptimizationPromoCard';
 
-export const ResultsView = ({ data, onBack, onNavigateOptimization, isOptimized }) => {
+export const ResultsView = ({ data, pdfMetadata = null, onBack, onNavigateOptimization, isOptimized }) => {
+    const warnings = pdfMetadata?.warnings || [];
 
     return (
         <div className="w-full flex flex-col gap-12 mt-8 md:mt-12 lg:mt-16 animate-in fade-in slide-in-from-bottom-12 duration-500 max-w-7xl lg:max-w-[90rem] mx-auto">
@@ -52,7 +53,46 @@ export const ResultsView = ({ data, onBack, onNavigateOptimization, isOptimized 
                     score={data.atsScore}
                     probability={data.probability}
                     reason={data.screeningReason}
+                    pdfMetadata={pdfMetadata}
                 />
+
+                {pdfMetadata && (
+                    <section className="w-full mt-8 bg-white border-4 border-foreground p-6 md:p-8 shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]">
+                        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-foreground/20">
+                            <h2 className="font-space font-black text-xl md:text-2xl uppercase tracking-tight">
+                                Sinais técnicos do PDF
+                            </h2>
+                            <div className="flex flex-wrap gap-2 font-jetbrains text-[10px] font-black uppercase">
+                                <span className="border-2 border-foreground bg-[#F4F4F0] px-2.5 py-1">
+                                    {pdfMetadata.pageCount} {pdfMetadata.pageCount === 1 ? 'página' : 'páginas'}
+                                </span>
+                                <span className="border-2 border-foreground bg-[#F4F4F0] px-2.5 py-1">
+                                    {pdfMetadata.imageCount || 0} {(pdfMetadata.imageCount || 0) === 1 ? 'imagem' : 'imagens'}
+                                </span>
+                                {Array.isArray(pdfMetadata.links) && pdfMetadata.links.length > 0 && (
+                                    <span className="border-2 border-foreground bg-primary px-2.5 py-1">
+                                        {pdfMetadata.links.length} {pdfMetadata.links.length === 1 ? 'link extraído' : 'links extraídos'}
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        {warnings.length > 0 ? (
+                            <ul className="mt-4 flex flex-col gap-2">
+                                {warnings.map((warning) => (
+                                    <li key={warning} className="flex items-start gap-3 font-jetbrains text-xs font-bold uppercase text-foreground">
+                                        <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center border-2 border-foreground bg-destructive text-destructive-foreground text-[10px] font-black">!</span>
+                                        <span>{warning}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        ) : (
+                            <p className="mt-4 font-jetbrains text-xs font-bold uppercase text-foreground/80">
+                                Nenhum problema estrutural crítico detectado na leitura direta do PDF.
+                            </p>
+                        )}
+                    </section>
+                )}
 
                 {!isOptimized && (
                     <OptimizationPromoCard

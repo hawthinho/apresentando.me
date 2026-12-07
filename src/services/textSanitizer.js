@@ -2,10 +2,13 @@ export const stripAiDashMarks = (value) => {
     if (typeof value !== 'string') return value;
 
     return value
-        .replace(/(\d)\s*[\u2014\u2013]\s*(\d)/g, '$1 a $2')
-        .replace(/\s*[\u2014\u2013]\s*/g, ', ')
-        .replace(/\s+([,.!?;:])/g, '$1')
-        .replace(/\s{2,}/g, ' ')
+        .replace(/\r\n?/g, '\n')
+        .replace(/(\d)[ \t]*[\u2014\u2013][ \t]*(\d)/g, '$1 a $2')
+        .replace(/[ \t]*[\u2014\u2013][ \t]*/g, ', ')
+        .replace(/[ \t]+([,.!?;:])/g, '$1')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/[ \t]*\n[ \t]*/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
         .trim();
 };
 
@@ -51,7 +54,9 @@ export const sanitizeCoverLetterText = (value) => {
         .replace(/\b(?:conversa|reuni[aã]o)\s+de\s+\d+\s+minutos[^.!?]*(?:[.!?]|$)/gi, '')
         .replace(/\b(?:Agrade[cç]o\s+a\s+aten[cç][aã]o\s+e\s+)?fico\s+no\s+aguardo[^.!?]*(?:[.!?]|$)/gi, '')
         .replace(/\bvalor imediato\b/gi, 'valor concreto')
-        .replace(/\s{2,}/g, ' ')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/[ \t]*\n[ \t]*/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
         .trim();
 
     const withGreetingBreak = withoutPushyClose

@@ -7,7 +7,9 @@ const DEFAULT_SETTINGS = {
     apiKey: '',
     apiKeys: {},
     model: 'gemini-3.1-flash-lite',
-    models: {}
+    models: {},
+    customModel: '',
+    customModels: {}
 };
 
 export { DEFAULT_SETTINGS };
@@ -27,6 +29,17 @@ const normalizeSettings = (settings = {}) => {
     const selectedModel = getModelOption(provider, requestedModel).id;
     models[provider] = selectedModel;
 
+    const customModels = { ...(settings.customModels || {}) };
+    const activeCustomModel = typeof customModels[provider] === 'string'
+        ? customModels[provider].trim()
+        : (typeof settings.customModel === 'string' && settings.provider === provider ? settings.customModel.trim() : '');
+
+    if (activeCustomModel) {
+        customModels[provider] = activeCustomModel;
+    } else {
+        delete customModels[provider];
+    }
+
     return {
         ...DEFAULT_SETTINGS,
         ...settings,
@@ -34,6 +47,8 @@ const normalizeSettings = (settings = {}) => {
         apiKeys,
         models,
         model: selectedModel,
+        customModel: activeCustomModel,
+        customModels,
         apiKey: apiKeys[provider] || ''
     };
 };
@@ -51,7 +66,11 @@ export const getSettings = () => {
 export const saveSettings = (settings) => {
     const currentSettings = getSettings();
     const newSettings = normalizeSettings({ ...currentSettings, ...settings });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(newSettings));
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(newSettings));
+    } catch {
+        // Ignore storage errors (e.g. private mode quota)
+    }
     return newSettings;
 };
 
@@ -67,12 +86,26 @@ export const getApiKeyForSettings = (settings = getSettings()) => {
 
 export const getSelectedModelForSettings = (settings = getSettings()) => {
     const normalized = normalizeSettings(settings);
+    const customModel = normalized.customModels?.[normalized.provider] || normalized.customModel;
+    if (customModel) return customModel;
     return normalized.models?.[normalized.provider] || normalized.model || getDefaultModelForProvider(normalized.provider);
 };
 
 export const getActiveAiDescriptor = (settings = getSettings()) => {
     const normalized = normalizeSettings(settings);
     const provider = getProvider(normalized.provider);
+    const customModel = normalized.customModels?.[provider.id] || normalized.customModel;
+
+    if (customModel) {
+        return {
+            providerId: provider.id,
+            providerLabel: provider.shortLabel,
+            providerName: provider.label,
+            modelId: customModel,
+            modelLabel: customModel
+        };
+    }
+
     const model = getModelOption(provider.id, getSelectedModelForSettings(normalized));
 
     return {

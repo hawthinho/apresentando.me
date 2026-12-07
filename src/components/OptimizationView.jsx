@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { FileText, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { optimizeResume, generateCoverLetter } from '../services/aiService';
 import { COVER_LETTER_STYLES } from '../services/coverLetterStyles';
 import { buildResumePdfFilename } from '../services/downloadFilenameService';
-import { generateResumePDF, generateCoverLetterPDF } from '../services/pdfExportService';
 import { parseResumeText, formatResumeToText, formatResumeToLatex, formatCoverLetterToLatex, formatCombinedToLatex } from '../services/resumeParser';
 import { getActiveAiDescriptor } from '../services/settingsService';
 
@@ -16,18 +15,40 @@ const LOADING_STEPS = [
     { id: 'finalize', label: 'Gerando versão final' }
 ];
 
-export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, editedResumeData, onBack, initialOptimizedContent, initialLatexCode, initialImprovements, initialImpact, initialCoverLetter, onOptimizationComplete }) => {
-    const [step, setStep] = useState(initialOptimizedContent ? 'success' : 'config'); // config, processing, success
+export const OptimizationView = ({
+    resumeText,
+    optimizationResumeText,
+    jobDescription,
+    onOpenEditor,
+    editedResumeData,
+    initialEditedAt,
+    onBack,
+    initialOptimizedContent,
+    initialResumeData,
+    initialLatexCode,
+    initialImprovements,
+    initialImpact,
+    initialCoverLetter,
+    onOptimizationComplete,
+    onNotify
+}) => {
+    const [step, setStep] = useState(initialOptimizedContent ? 'success' : 'config');
     const [improvements, setImprovements] = useState(initialImprovements || null);
     const [impact, setImpact] = useState(initialImpact || null);
-    const [aggressiveness, setAggressiveness] = useState(2); // 1, 2, 3
+    const [aggressiveness, setAggressiveness] = useState(2);
     const [optimizedContent, setOptimizedContent] = useState(initialOptimizedContent || null);
+    const [aiResumeData, setAiResumeData] = useState(initialResumeData || null);
     const [latexCode, setLatexCode] = useState(initialLatexCode || '');
     const [showLatex, setShowLatex] = useState(false);
     const [showEditedLatex, setShowEditedLatex] = useState(false);
-    const [parsedResume, setParsedResume] = useState(null);
+    const [parsedResume, setParsedResume] = useState(editedResumeData || initialResumeData || null);
     const [loadingStepIndex, setLoadingStepIndex] = useState(0);
-    const [lastEditedAt, setLastEditedAt] = useState(null);
+    const [lastEditedAt, setLastEditedAt] = useState(initialEditedAt ? new Date(initialEditedAt) : null);
+
+    // PDF preview state
+    const [previewUrl, setPreviewUrl] = useState(null);
+    const [previewPages, setPreviewPages] = useState(null);
+    const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
 
     // Cover Letter state
     const [coverLetter, setCoverLetter] = useState(initialCoverLetter || null);
@@ -35,6 +56,14 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
     const [showCoverLetterLatex, setShowCoverLetterLatex] = useState(false);
     const [isEditingCoverLetter, setIsEditingCoverLetter] = useState(false);
     const [selectedCoverLetterStyle, setSelectedCoverLetterStyle] = useState('');
+
+    const abortControllerRef = useRef(null);
+
+    const notify = (message, tone = 'info') => {
+        if (onNotify) {
+            onNotify(message, tone);
+        }
+    };
 
     useEffect(() => {
         if (step === 'processing') {
@@ -47,48 +76,97 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
             }, 1500);
             return () => clearInterval(interval);
         }
+        return undefined;
     }, [step]);
 
     useEffect(() => {
         if (editedResumeData) {
             setParsedResume(editedResumeData);
-            setLastEditedAt(new Date());
+            setLastEditedAt(initialEditedAt ? new Date(initialEditedAt) : new Date());
         }
-    }, [editedResumeData]);
+    }, [editedResumeData, initialEditedAt]);
 
+    useEffect(() => () => {
+        if (abortControllerRef.current) abortControllerRef.current.abort();
+    }, []);
+
+    useEffect(() => () => {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+    }, [previewUrl]);
 
     const levels = {
         1: {
             title: "Conservador",
             desc: "Correções precisas de gramática e formatação. Mantém a essência original do seu texto, apenas polindo para profissionalismo.",
-            promptType: "low",
-            icon: "Shield"
+            promptType: "low"
         },
         2: {
             title: "Equilibrado",
             desc: "Reescrita estratégica de pontos-chave e sumário. Aumenta o impacto das suas conquistas e alinha habilidades com a vaga.",
-            promptType: "medium",
-            icon: "Scale"
+            promptType: "medium"
         },
         3: {
             title: "Agressivo",
             desc: "Transformação total focada em conversão. Reescreve narrativa e tom para vender você como a única escolha possível.",
-            promptType: "high",
-            icon: "Zap"
+            promptType: "high"
         }
     };
 
+    const copyToClipboard = async (text, successMessage) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            notify(successMessage, 'success');
+        } catch {
+            notify('Não foi possível copiar automaticamente. Copie o texto manualmente da caixa.', 'error');
+        }
+    };
+
+    const getActiveResumeSource = () => {
+        if (lastEditedAt && parsedResume) return parsedResume;
+        if (aiResumeData) return aiResumeData;
+        if (parsedResume) return parsedResume;
+        return optimizedContent;
+    };
+
+    const getActiveResumeLatex = () => {
+        if (lastEditedAt && parsedResume) return formatResumeToLatex(parsedResume);
+        if (latexCode) return latexCode;
+        if (parsedResume) return formatResumeToLatex(parsedResume);
+        return '';
+    };
+
+    const getCurrentResumeContent = () => {
+        const source = getActiveResumeSource();
+        if (source && typeof source === 'object') return formatResumeToText(source);
+        if (typeof source === 'string' && source) return source;
+        return resumeText;
+    };
+
     const handleOptimize = async () => {
+        if (abortControllerRef.current) abortControllerRef.current.abort();
+        const controller = new AbortController();
+        abortControllerRef.current = controller;
+
         setStep('processing');
+        if (previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+            setPreviewUrl(null);
+            setPreviewPages(null);
+        }
+
         try {
             const optimizationAi = getActiveAiDescriptor();
-            const result = await optimizeResume(resumeText, jobDescription, levels[aggressiveness].promptType);
-            
+            const sourceText = optimizationResumeText || resumeText;
+            const result = await optimizeResume(sourceText, jobDescription, levels[aggressiveness].promptType, {
+                signal: controller.signal
+            });
+
             const resumeData = result.resumeData;
             const generatedText = formatResumeToText(resumeData);
             const generatedLatex = formatResumeToLatex(resumeData);
 
             setOptimizedContent(generatedText);
+            setAiResumeData(resumeData);
             setLatexCode(generatedLatex);
             setParsedResume(resumeData);
             setImprovements(result.improvements || []);
@@ -96,8 +174,11 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
             setLastEditedAt(null);
 
             if (onOptimizationComplete) {
-                onOptimizationComplete({ 
-                    optimizedContent: generatedText, 
+                onOptimizationComplete({
+                    optimizedContent: generatedText,
+                    optimizedResumeData: resumeData,
+                    editedResumeData: null,
+                    editedAt: null,
                     latexCode: generatedLatex,
                     improvements: result.improvements,
                     impact: result.impact,
@@ -109,22 +190,71 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
         } catch (error) {
             console.error(error);
             setStep('config');
-            alert("Ocorreu um erro ao otimizar. Tente novamente.");
+            notify(error.message || 'Ocorreu um erro ao otimizar. Tente novamente.', 'error');
+        } finally {
+            abortControllerRef.current = null;
         }
     };
 
-    const handleDownloadPDF = () => {
-        generateResumePDF(optimizedContent, buildResumePdfFilename(parsedResume || optimizedContent), null, { contact: parsedResume?.contact });
+    const handleCancelOptimization = () => {
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort();
+        }
     };
 
-    const handleCopyLatex = () => {
-        navigator.clipboard.writeText(latexCode);
-        alert("Código LaTeX copiado!");
+    const handleDownloadPDF = async () => {
+        const { generateResumePDF } = await import('../services/pdfExportService');
+        const source = aiResumeData || optimizedContent;
+        generateResumePDF(source, buildResumePdfFilename(source), null, { contact: aiResumeData?.contact });
+    };
+
+    const handleDownloadEditedPDF = async () => {
+        if (!parsedResume) return;
+        const { generateResumePDF } = await import('../services/pdfExportService');
+        generateResumePDF(parsedResume, buildResumePdfFilename(parsedResume), null, { contact: parsedResume.contact });
+    };
+
+    const handleDownloadCombinedPDF = async () => {
+        const { generateResumePDF } = await import('../services/pdfExportService');
+        const source = getActiveResumeSource();
+        generateResumePDF(
+            source,
+            buildResumePdfFilename(source, 'Pacote Candidatura'),
+            coverLetter,
+            { contact: typeof source === 'object' ? source?.contact : parsedResume?.contact }
+        );
+    };
+
+    const handleTogglePreview = async () => {
+        if (previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+            setPreviewUrl(null);
+            setPreviewPages(null);
+            return;
+        }
+
+        setIsGeneratingPreview(true);
+        try {
+            const { buildResumePDF } = await import('../services/pdfExportService');
+            const source = getActiveResumeSource();
+            const doc = buildResumePDF(source, null, {
+                contact: typeof source === 'object' ? source?.contact : parsedResume?.contact
+            });
+            const blob = doc.output('blob');
+            const url = URL.createObjectURL(blob);
+            setPreviewUrl(url);
+            setPreviewPages(doc.getNumberOfPages());
+        } catch (error) {
+            console.error(error);
+            notify('Não foi possível gerar a prévia do PDF.', 'error');
+        } finally {
+            setIsGeneratingPreview(false);
+        }
     };
 
     const handleEditResume = () => {
         if (!parsedResume) {
-            const parsed = parseResumeText(optimizedContent);
+            const parsed = parseResumeText(optimizedContent || '');
             setParsedResume(parsed);
             onOpenEditor(parsed);
         } else {
@@ -132,21 +262,9 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
         }
     };
 
-    const handleDownloadEditedPDF = () => {
-        if (!parsedResume) return;
-        const updatedContent = formatResumeToText(parsedResume);
-        generateResumePDF(updatedContent, buildResumePdfFilename(parsedResume), null, { contact: parsedResume.contact });
-    };
-
-    const getCurrentResumeContent = () => {
-        if (parsedResume) return formatResumeToText(parsedResume);
-        if (optimizedContent) return optimizedContent;
-        return resumeText;
-    };
-
     const handleGenerateCoverLetter = async () => {
         if (!selectedCoverLetterStyle) {
-            alert("Escolha um estilo de carta antes de gerar.");
+            notify('Escolha um estilo de carta antes de gerar.', 'error');
             return;
         }
 
@@ -166,17 +284,23 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                     coverLetter: letter
                 });
             }
+            notify('Carta de apresentação gerada com sucesso.', 'success');
         } catch (error) {
             console.error(error);
-            alert("Erro ao gerar a carta de apresentação.");
+            notify(error.message || 'Erro ao gerar a carta de apresentação.', 'error');
         } finally {
             setIsGeneratingCoverLetter(false);
         }
     };
 
-    const handleDownloadCoverLetterPDF = () => {
+    const handleDownloadCoverLetterPDF = async () => {
         if (!coverLetter) return;
-        generateCoverLetterPDF(coverLetter);
+        const { generateCoverLetterPDF } = await import('../services/pdfExportService');
+        const source = getActiveResumeSource();
+        generateCoverLetterPDF(
+            coverLetter,
+            buildResumePdfFilename(source || optimizedContent, 'Carta de Apresentação')
+        );
     };
 
     const steps = [
@@ -242,6 +366,7 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                     </h1>
                 </div>
                 <button
+                    type="button"
                     onClick={onBack}
                     className="self-start md:self-auto rounded-none bg-white hover:bg-muted text-foreground border-4 border-foreground font-jetbrains font-black uppercase shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] active:translate-y-1.5 active:translate-x-1.5 active:shadow-none transition-all flex items-center gap-3 h-14 px-8 shrink-0"
                 >
@@ -254,7 +379,6 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                 <div className="border-b-4 border-foreground p-8 md:p-12 relative overflow-hidden bg-white">
                     <h2 className="font-space font-black text-2xl md:text-3xl uppercase tracking-tighter leading-none text-foreground/50">Progresso da otimização</h2>
 
-                    {/* Stepper Grid */}
                     <div className="grid grid-cols-3 gap-4 mt-6">
                         {steps.map((s, index) => {
                             const currentIndex = getCurrentStepIndex();
@@ -275,7 +399,6 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                     </div>
                 </div>
 
-                {/* MODAL BODY */}
                 <div className="p-8 md:p-12 bg-[#F4F4F0] flex-1">
                     {step === 'config' && (
                         <div className="flex flex-col gap-8">
@@ -287,10 +410,12 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                 {[1, 2, 3].map(level => {
                                     const isSelected = aggressiveness === level;
                                     return (
-                                        <div 
-                                            key={level} 
-                                            className={`border-4 cursor-pointer transition-all duration-200 p-6 flex flex-col gap-4 relative overflow-hidden ${isSelected ? 'border-primary bg-foreground text-background shadow-[8px_8px_0px_0px_rgba(212,255,0,1)] -translate-y-1' : 'border-foreground bg-white hover:border-primary hover:shadow-[4px_4px_0px_0px_rgba(212,255,0,1)]'}`}
+                                        <button
+                                            key={level}
+                                            type="button"
+                                            className={`text-left border-4 cursor-pointer transition-all duration-200 p-6 flex flex-col gap-4 relative overflow-hidden ${isSelected ? 'border-primary bg-foreground text-background shadow-[8px_8px_0px_0px_rgba(212,255,0,1)] -translate-y-1' : 'border-foreground bg-white hover:border-primary hover:shadow-[4px_4px_0px_0px_rgba(212,255,0,1)]'}`}
                                             onClick={() => setAggressiveness(level)}
+                                            aria-pressed={isSelected}
                                         >
                                             {isSelected && (
                                                 <div className="absolute top-0 right-0 w-16 h-16 border-l-4 border-b-4 border-primary bg-foreground/50"></div>
@@ -301,7 +426,7 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                             <p className={`font-jetbrains text-xs leading-relaxed font-bold uppercase ${isSelected ? 'text-background/80' : 'text-muted-foreground'}`}>
                                                 {levels[level].desc}
                                             </p>
-                                        </div>
+                                        </button>
                                     );
                                 })}
                             </div>
@@ -340,15 +465,53 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                     );
                                 })}
                             </div>
+
+                            <button
+                                type="button"
+                                onClick={handleCancelOptimization}
+                                className="mt-8 h-11 px-6 border-2 border-foreground bg-white hover:bg-destructive hover:text-destructive-foreground font-jetbrains font-black uppercase text-xs shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-0.5 active:translate-x-0.5 active:shadow-none transition-all"
+                            >
+                                Cancelar otimização
+                            </button>
                         </div>
                     )}
 
                     {step === 'success' && (
                         <div className="flex flex-col gap-8">
-                            <div className="bg-primary text-foreground p-8 border-4 border-foreground shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]">
-                                <h3 className="font-space font-black text-3xl md:text-4xl uppercase tracking-tighter break-words hyphens-auto">Currículo reconstruído.</h3>
-                                <p className="font-jetbrains font-bold uppercase text-sm lg:text-base mt-4">Sua nova versão profissional está pronta para emissão.</p>
+                            <div className="bg-primary text-foreground p-8 border-4 border-foreground shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                <div>
+                                    <h3 className="font-space font-black text-3xl md:text-4xl uppercase tracking-tighter break-words hyphens-auto">Currículo reconstruído.</h3>
+                                    <p className="font-jetbrains font-bold uppercase text-sm lg:text-base mt-3">Sua nova versão profissional está pronta para emissão.</p>
+                                </div>
+                                <Button
+                                    variant="outline"
+                                    onClick={handleTogglePreview}
+                                    disabled={isGeneratingPreview}
+                                    className="rounded-none h-12 px-5 border-4 border-foreground bg-white text-foreground hover:bg-foreground hover:text-primary font-jetbrains font-black uppercase text-xs shrink-0"
+                                >
+                                    {isGeneratingPreview ? 'Gerando prévia...' : previewUrl ? 'Ocultar prévia A4' : 'Pré-visualizar PDF'}
+                                </Button>
                             </div>
+
+                            {previewUrl && (
+                                <div className="border-4 border-foreground bg-white p-4 md:p-6 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] flex flex-col gap-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-3">
+                                        <span className="font-space font-black uppercase text-lg">
+                                            Prévia da versão ativa ({lastEditedAt ? 'Editada' : 'Gerada por IA'})
+                                        </span>
+                                        {previewPages !== null && (
+                                            <span className={`font-jetbrains font-black uppercase text-xs px-3 py-1 border-2 border-foreground ${previewPages === 1 ? 'bg-primary text-foreground' : 'bg-[#F4F4F0] text-foreground'}`}>
+                                                {previewPages} {previewPages === 1 ? 'página (ideal)' : 'páginas'}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <iframe
+                                        title="Prévia do currículo em PDF"
+                                        src={previewUrl}
+                                        className="w-full h-[640px] border-2 border-foreground bg-[#F4F4F0]"
+                                    />
+                                </div>
+                            )}
 
                             <div className="bg-[#D4FF00] text-foreground p-4 md:p-6 border-4 border-foreground shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] font-jetbrains font-bold text-xs md:text-sm uppercase flex items-start md:items-center gap-4">
                                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="shrink-0 mt-1 md:mt-0"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
@@ -366,15 +529,20 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                     </Button>
 
                                     <div className="border-2 border-foreground hover:bg-muted transition-colors mt-2">
-                                        <div className="flex items-center justify-between p-4 cursor-pointer" onClick={() => setShowLatex(!showLatex)}>
+                                        <button
+                                            type="button"
+                                            className="w-full flex items-center justify-between p-4 cursor-pointer text-left"
+                                            onClick={() => setShowLatex(!showLatex)}
+                                            aria-expanded={showLatex}
+                                        >
                                             <span className="font-jetbrains font-bold uppercase text-xs">Exibir código LaTeX</span>
                                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`transform transition-transform ${showLatex ? 'rotate-180' : ''}`}><path d="M6 9l6 6 6-6" /></svg>
-                                        </div>
+                                        </button>
                                         {showLatex && (
                                             <div className="p-4 border-t-2 border-foreground bg-[#F4F4F0]">
                                                 <textarea readOnly value={latexCode} className="w-full h-32 bg-foreground text-primary font-jetbrains text-xs p-4 resize-none mb-4 focus:outline-none" />
                                                 <div className="flex flex-col md:flex-row gap-3">
-                                                    <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={handleCopyLatex}>Copiar código</Button>
+                                                    <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => copyToClipboard(latexCode, 'Código LaTeX copiado!')}>Copiar código</Button>
                                                     <a href="https://prism.openai.com/" target="_blank" rel="noopener noreferrer" className="w-full md:flex-1 block">
                                                         <Button className="w-full rounded-none border-2 border-foreground bg-primary hover:bg-foreground hover:text-primary text-foreground font-jetbrains uppercase text-[10px] font-bold">Ir para Prism ↗</Button>
                                                     </a>
@@ -392,7 +560,7 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                 </div>
 
                                 {/* Edited Version */}
-                                {lastEditedAt && (
+                                {lastEditedAt && parsedResume && (
                                     <div className="border-4 border-primary bg-white p-6 lg:p-8 flex flex-col gap-4 relative shadow-[8px_8px_0px_0px_rgba(212,255,0,1)]">
                                         <div className="absolute -top-4 -left-4 bg-primary text-foreground font-jetbrains font-black text-[10px] uppercase px-3 py-1 flex flex-col">
                                             <span>Versão editada</span>
@@ -405,18 +573,20 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                         </Button>
 
                                         <div className="border-2 border-foreground hover:bg-muted transition-colors mt-2">
-                                            <div className="flex items-center justify-between p-4 cursor-pointer" onClick={() => setShowEditedLatex(!showEditedLatex)}>
+                                            <button
+                                                type="button"
+                                                className="w-full flex items-center justify-between p-4 cursor-pointer text-left"
+                                                onClick={() => setShowEditedLatex(!showEditedLatex)}
+                                                aria-expanded={showEditedLatex}
+                                            >
                                                 <span className="font-jetbrains font-bold uppercase text-xs">Exibir código LaTeX editado</span>
                                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`transform transition-transform ${showEditedLatex ? 'rotate-180' : ''}`}><path d="M6 9l6 6 6-6" /></svg>
-                                            </div>
+                                            </button>
                                             {showEditedLatex && (
                                                 <div className="p-4 border-t-2 border-foreground bg-[#F4F4F0]">
                                                     <textarea readOnly value={formatResumeToLatex(parsedResume)} className="w-full h-32 bg-foreground text-primary font-jetbrains text-xs p-4 resize-none mb-4 focus:outline-none" />
                                                     <div className="flex flex-col md:flex-row gap-3">
-                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => {
-                                                                navigator.clipboard.writeText(formatResumeToLatex(parsedResume));
-                                                                alert("Código LaTeX copiado!");
-                                                            }}>Copiar código</Button>
+                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => copyToClipboard(formatResumeToLatex(parsedResume), 'Código LaTeX editado copiado!')}>Copiar código</Button>
                                                         <a href="https://prism.openai.com/" target="_blank" rel="noopener noreferrer" className="w-full md:flex-1 block">
                                                             <Button className="w-full rounded-none border-2 border-foreground bg-primary hover:bg-foreground hover:text-primary text-foreground font-jetbrains uppercase text-[10px] font-bold">Ir para Prism ↗</Button>
                                                         </a>
@@ -511,7 +681,12 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="mr-2 md:mr-3 shrink-0"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                                                 Baixar PDF da carta
                                             </Button>
-                                            <Button variant="outline" className="w-full h-14 rounded-none border-2 border-dashed border-foreground font-jetbrains font-bold uppercase text-xs hover:bg-muted" onClick={() => setIsEditingCoverLetter(!isEditingCoverLetter)}>
+                                            <Button variant="outline" className="w-full h-14 rounded-none border-2 border-dashed border-foreground font-jetbrains font-bold uppercase text-xs hover:bg-muted" onClick={() => {
+                                                if (isEditingCoverLetter && onOptimizationComplete) {
+                                                    onOptimizationComplete({ optimizedContent, latexCode, improvements, impact, coverLetter });
+                                                }
+                                                setIsEditingCoverLetter(!isEditingCoverLetter);
+                                            }}>
                                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="mr-2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                                 {isEditingCoverLetter ? 'Finalizar edição' : 'Editar carta'}
                                             </Button>
@@ -523,20 +698,21 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                             {renderCoverLetterStylePicker({ buttonLabel: 'Gerar novamente', icon: <RefreshCw className="w-5 h-5 ml-2" strokeWidth={3} />, compact: true })}
                                         </div>
 
-                                        {/* LaTeX de Cover Letter */}
                                         <div className="border-2 border-foreground hover:bg-muted transition-colors mt-2">
-                                            <div className="flex items-center justify-between p-4 cursor-pointer" onClick={() => setShowCoverLetterLatex(!showCoverLetterLatex)}>
+                                            <button
+                                                type="button"
+                                                className="w-full flex items-center justify-between p-4 cursor-pointer text-left"
+                                                onClick={() => setShowCoverLetterLatex(!showCoverLetterLatex)}
+                                                aria-expanded={showCoverLetterLatex}
+                                            >
                                                 <span className="font-jetbrains font-bold uppercase text-xs">Exibir código LaTeX da carta</span>
                                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`transform transition-transform ${showCoverLetterLatex ? 'rotate-180' : ''}`}><path d="M6 9l6 6 6-6" /></svg>
-                                            </div>
+                                            </button>
                                             {showCoverLetterLatex && (
                                                 <div className="p-4 border-t-2 border-foreground bg-[#F4F4F0]">
                                                     <textarea readOnly value={formatCoverLetterToLatex(coverLetter)} className="w-full h-32 bg-foreground text-primary font-jetbrains text-xs p-4 resize-none mb-4 focus:outline-none" />
                                                     <div className="flex flex-col md:flex-row gap-3">
-                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => {
-                                                                navigator.clipboard.writeText(formatCoverLetterToLatex(coverLetter));
-                                                                alert("Código LaTeX copiado!");
-                                                            }}>Copiar código</Button>
+                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => copyToClipboard(formatCoverLetterToLatex(coverLetter), 'Código LaTeX da carta copiado!')}>Copiar código</Button>
                                                         <a href="https://prism.openai.com/" target="_blank" rel="noopener noreferrer" className="w-full md:flex-1 block">
                                                             <Button className="w-full rounded-none border-2 border-foreground bg-primary hover:bg-foreground hover:text-primary text-foreground font-jetbrains uppercase text-[10px] font-bold">Ir para Prism ↗</Button>
                                                         </a>
@@ -555,20 +731,19 @@ export const OptimizationView = ({ resumeText, jobDescription, onOpenEditor, edi
                                                 Exportação única
                                             </h4>
                                             <p className="font-jetbrains text-sm mt-4 font-bold uppercase text-foreground/80">
-                                                Baixe um único pacote contendo a carta de apresentação e o currículo em um mesmo arquivo.
+                                                Baixe um único pacote contendo a carta de apresentação e o currículo {lastEditedAt ? 'editado ' : ''}em um mesmo arquivo.
                                             </p>
                                         </div>
                                         
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
-                                            <Button className="w-full min-h-[4rem] h-auto py-3 px-2 md:px-4 rounded-none bg-foreground text-[#D4FF00] hover:bg-black font-jetbrains font-black uppercase tracking-wider text-xs md:text-sm border-2 border-foreground shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 active:translate-x-1 active:shadow-none transition-all duration-200 whitespace-normal leading-tight text-center" onClick={() => generateResumePDF(optimizedContent, buildResumePdfFilename(parsedResume || optimizedContent), coverLetter, { contact: parsedResume?.contact })}>
+                                            <Button className="w-full min-h-[4rem] h-auto py-3 px-2 md:px-4 rounded-none bg-foreground text-[#D4FF00] hover:bg-black font-jetbrains font-black uppercase tracking-wider text-xs md:text-sm border-2 border-foreground shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 active:translate-x-1 active:shadow-none transition-all duration-200 whitespace-normal leading-tight text-center" onClick={handleDownloadCombinedPDF}>
                                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="mr-2 md:mr-3 shrink-0"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                                                 Baixar PDF único
                                             </Button>
                                             
                                             <Button variant="outline" className="w-full min-h-[4rem] h-auto py-3 px-2 md:px-4 rounded-none border-4 border-foreground bg-white text-foreground hover:bg-muted font-jetbrains font-black uppercase tracking-wider text-xs md:text-sm shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 active:translate-x-1 active:shadow-none transition-all duration-200 whitespace-normal leading-tight text-center" onClick={() => {
-                                                const latex = formatCombinedToLatex(latexCode, coverLetter);
-                                                navigator.clipboard.writeText(latex);
-                                                alert("LaTeX do pacote unificado copiado! Cole no Prism.");
+                                                const latex = formatCombinedToLatex(getActiveResumeLatex(), coverLetter);
+                                                copyToClipboard(latex, 'LaTeX do pacote unificado copiado! Cole no Prism.');
                                             }}>
                                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="mr-2 md:mr-3 shrink-0"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path><rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect></svg>
                                                 Copiar LaTeX único
