@@ -134,7 +134,7 @@ test('buildOpenAICompatibleBody sets max_tokens and provider-specific thinking o
     assert.deepEqual(openaiBody.response_format, { type: 'json_object' });
 });
 
-test('buildGeminiRequestBody sets minimal thinking and high token ceiling for Gemini 4 JSON responses', () => {
+test('buildGeminiRequestBody sets low thinking and high token ceiling for Gemini 4 JSON responses', () => {
     const body = buildGeminiRequestBody({
         model: 'gemini-4-hydrogen',
         systemPrompt: 'sys',
@@ -146,7 +146,7 @@ test('buildGeminiRequestBody sets minimal thinking and high token ceiling for Ge
 
     assert.equal(body.generationConfig.maxOutputTokens, 8192);
     assert.equal(body.generationConfig.responseMimeType, 'application/json');
-    assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
+    assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
 });
 
 test('extractGeminiText skips internal thought parts and returns visible JSON text', () => {

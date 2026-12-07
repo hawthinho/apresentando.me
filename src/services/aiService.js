@@ -320,21 +320,23 @@ const fetchOpenAICompatible = async ({
         signal: linked.signal
     });
 
+    let activeBody = requestBody;
+
     try {
-        let response = await sendRequest(requestBody);
+        let response = await sendRequest(activeBody);
 
         // Retry without optional parameters when provider rejects response_format/temperature (400/422)
-        if ((response.status === 400 || response.status === 422) && (requestBody.response_format || requestBody.temperature !== undefined)) {
-            const fallbackBody = { ...requestBody };
-            delete fallbackBody.response_format;
-            delete fallbackBody.temperature;
-            response = await sendRequest(fallbackBody);
+        if ((response.status === 400 || response.status === 422) && (activeBody.response_format || activeBody.temperature !== undefined)) {
+            activeBody = { ...activeBody };
+            delete activeBody.response_format;
+            delete activeBody.temperature;
+            response = await sendRequest(activeBody);
         }
 
         // Single transient backoff retry for 429/503
         if (response.status === 429 || response.status === 503) {
             await delay(1500, linked.signal);
-            response = await sendRequest(requestBody);
+            response = await sendRequest(activeBody);
         }
 
         if (!response.ok) {
@@ -385,9 +387,9 @@ export const buildGeminiRequestBody = ({
         generationConfig.responseMimeType = 'application/json';
     }
 
-    // Gemini 3/4 thinking models share maxOutputTokens with thought tokens; cap thinking for rigid JSON/ping tasks
+    // Gemini 3/4 thinking models share maxOutputTokens with thought tokens; use low thinking for rigid JSON/ping tasks
     if ((expectJson || minimalThinking) && /^gemini-(3|4)/i.test(String(model || ''))) {
-        generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+        generationConfig.thinkingConfig = { thinkingLevel: 'low' };
     }
 
     return {
@@ -460,23 +462,25 @@ const fetchGemini = async ({
         signal: linked.signal
     });
 
+    let activeBody = requestBody;
+
     try {
-        let response = await sendRequest(requestBody);
+        let response = await sendRequest(activeBody);
 
         // Retry without thinkingConfig if a model variant rejects thinkingLevel
-        if (response.status === 400 && requestBody.generationConfig?.thinkingConfig) {
-            const fallbackBody = {
-                ...requestBody,
-                generationConfig: { ...requestBody.generationConfig }
+        if (response.status === 400 && activeBody.generationConfig?.thinkingConfig) {
+            activeBody = {
+                ...activeBody,
+                generationConfig: { ...activeBody.generationConfig }
             };
-            delete fallbackBody.generationConfig.thinkingConfig;
-            response = await sendRequest(fallbackBody);
+            delete activeBody.generationConfig.thinkingConfig;
+            response = await sendRequest(activeBody);
         }
 
         // Single transient backoff retry for 429/503
         if (response.status === 429 || response.status === 503) {
             await delay(1500, linked.signal);
-            response = await sendRequest(requestBody);
+            response = await sendRequest(activeBody);
         }
 
         if (!response.ok) {
