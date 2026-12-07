@@ -1,3 +1,5 @@
+import { getLanguageSpec } from './languageConfig.js';
+
 /**
  * Resume Parser Utility
  * Parses AI-generated resume text into structured editable format
@@ -191,10 +193,13 @@ export const parseResumeText = (content) => {
 
 /**
  * Format structured resume data back to text
- * @param {object} data - Structured resume data
+ * @param {Partial<import('../types/models.js').ResumeData>} data - Structured resume data
+ * @param {string} [language='pt-BR'] - Output language
  * @returns {string} Formatted resume text
  */
-export const formatResumeToText = (data) => {
+export const formatResumeToText = (data, language = 'pt-BR') => {
+    const spec = getLanguageSpec(language);
+    /** @type {Partial<import('../types/models.js').ResumeContact>} */
     const contact = data.contact || {};
     const experiences = Array.isArray(data.experiences) ? data.experiences : [];
     const projects = Array.isArray(data.projects) ? data.projects : [];
@@ -222,14 +227,14 @@ export const formatResumeToText = (data) => {
 
     // Summary
     if (data.summary) {
-        lines.push('RESUMO PROFISSIONAL');
+        lines.push(spec.sections.summary.toUpperCase());
         lines.push(data.summary);
         lines.push('');
     }
 
     // Experience
     if (experiences.length > 0) {
-        lines.push('EXPERIÊNCIA PROFISSIONAL');
+        lines.push(spec.sections.experience.toUpperCase());
         experiences.forEach(exp => {
             const expParts = [exp.role, exp.company];
             if (exp.startDate || exp.endDate) {
@@ -245,7 +250,7 @@ export const formatResumeToText = (data) => {
 
     // Projects
     if (projects.length > 0) {
-        lines.push('PROJETOS');
+        lines.push(spec.sections.projects.toUpperCase());
         projects.forEach(project => {
             const projectParts = [project.name, project.url].filter(Boolean);
             if (projectParts.length > 0) {
@@ -263,7 +268,7 @@ export const formatResumeToText = (data) => {
 
     // Education
     if (education.length > 0) {
-        lines.push('FORMAÇÃO ACADÊMICA');
+        lines.push(spec.sections.education.toUpperCase());
         education.forEach(edu => {
             const eduParts = [edu.degree, edu.institution, edu.year].filter(Boolean);
             lines.push(eduParts.join(' | '));
@@ -273,19 +278,19 @@ export const formatResumeToText = (data) => {
 
     // Skills
     if (skills.hard.length > 0 || skills.soft.length > 0) {
-        lines.push('COMPETÊNCIAS');
+        lines.push(spec.sections.skills.toUpperCase());
         if (skills.hard.length > 0) {
-            lines.push(`[Hard Skills]: ${skills.hard.join(', ')}`);
+            lines.push(`[${spec.sections.hardSkills}]: ${skills.hard.join(', ')}`);
         }
         if (skills.soft.length > 0) {
-            lines.push(`[Soft Skills]: ${skills.soft.join(', ')}`);
+            lines.push(`[${spec.sections.softSkills}]: ${skills.soft.join(', ')}`);
         }
         lines.push('');
     }
 
     // Certificates
     if (certificates.length > 0) {
-        lines.push('CERTIFICADOS E CURSOS');
+        lines.push(spec.sections.certificates.toUpperCase());
         certificates.forEach(cert => {
             const certParts = [cert.name, cert.institution, cert.year].filter(Boolean);
             lines.push(`- ${certParts.join(' | ')}`);
@@ -295,7 +300,7 @@ export const formatResumeToText = (data) => {
 
     // Languages
     if (languages.length > 0) {
-        lines.push('IDIOMAS');
+        lines.push(spec.sections.languages.toUpperCase());
         languages.forEach(lang => {
             lines.push(`- ${lang.language}: ${lang.level}`);
         });
@@ -316,22 +321,22 @@ function getSectionType(line) {
         return null;
     }
 
-    if (upper === 'RESUMO PROFISSIONAL' || upper === 'RESUMO' || upper === 'OBJETIVO') return 'summary';
-    if (upper === 'EXPERIÊNCIA PROFISSIONAL' || upper === 'EXPERIÊNCIA' || upper === 'EXPERIENCIAS') return 'experience';
-    if (upper === 'COMPETÊNCIAS' || upper === 'HABILIDADES' || upper === 'SKILLS') return 'skills';
-    if (upper === 'PROJETOS' || upper === 'PROJECTS' || upper === 'PORTFÓLIO' || upper === 'PORTFOLIO') return 'projects';
-    if (upper === 'FORMAÇÃO ACADÊMICA' || upper === 'FORMAÇÃO' || upper === 'EDUCAÇÃO') return 'education';
-    if (upper === 'CERTIFICADOS E CURSOS' || upper === 'CERTIFICADOS' || upper === 'CURSOS' || upper === 'CERTIFICAÇÕES') return 'certificates';
-    if (upper === 'IDIOMAS' || upper === 'LÍNGUAS') return 'languages';
+    if (upper === 'RESUMO PROFISSIONAL' || upper === 'RESUMO' || upper === 'OBJETIVO' || upper === 'PROFESSIONAL SUMMARY' || upper === 'SUMMARY' || upper === 'RESUMEN PROFESIONAL' || upper === 'RESUMEN') return 'summary';
+    if (upper === 'EXPERIÊNCIA PROFISSIONAL' || upper === 'EXPERIÊNCIA' || upper === 'EXPERIENCIAS' || upper === 'WORK EXPERIENCE' || upper === 'EXPERIENCE' || upper === 'EXPERIENCIA PROFESIONAL' || upper === 'EXPERIENCIA') return 'experience';
+    if (upper === 'COMPETÊNCIAS' || upper === 'HABILIDADES' || upper === 'SKILLS' || upper === 'TECHNICAL SKILLS') return 'skills';
+    if (upper === 'PROJETOS' || upper === 'PROJECTS' || upper === 'PROYECTOS' || upper === 'PORTFÓLIO' || upper === 'PORTFOLIO') return 'projects';
+    if (upper === 'FORMAÇÃO ACADÊMICA' || upper === 'FORMAÇÃO' || upper === 'EDUCAÇÃO' || upper === 'EDUCATION' || upper === 'FORMACIÓN ACADÉMICA' || upper === 'FORMACIÓN') return 'education';
+    if (upper === 'CERTIFICADOS E CURSOS' || upper === 'CERTIFICADOS' || upper === 'CURSOS' || upper === 'CERTIFICAÇÕES' || upper === 'CERTIFICATIONS' || upper === 'CERTIFICACIONES' || upper === 'CERTIFICACIONES Y CURSOS') return 'certificates';
+    if (upper === 'IDIOMAS' || upper === 'LÍNGUAS' || upper === 'LANGUAGES') return 'languages';
 
     // Looser checks for lines that are exactly only containing these words
-    if (upper.includes('RESUMO') || upper.includes('OBJETIVO')) return 'summary';
-    if (upper.includes('EXPERIÊNCIA') || upper.includes('EXPERIENCIAS')) return 'experience';
+    if (upper.includes('RESUMO') || upper.includes('OBJETIVO') || upper.includes('SUMMARY') || upper.includes('RESUMEN')) return 'summary';
+    if (upper.includes('EXPERIÊNCIA') || upper.includes('EXPERIENCIAS') || upper.includes('EXPERIENCE') || upper.includes('EXPERIENCIA')) return 'experience';
     if (upper.includes('COMPETÊNCIAS') || upper.includes('HABILIDADES') || upper === 'SKILLS') return 'skills';
-    if (upper.includes('PROJETOS') || upper === 'PROJECTS' || upper.includes('PORTFÓLIO') || upper.includes('PORTFOLIO')) return 'projects';
-    if (upper.includes('FORMAÇÃO') || upper.includes('EDUCAÇÃO')) return 'education';
-    if (upper.includes('CERTIFICAD') || upper.includes('CURSOS')) return 'certificates';
-    if (upper.includes('IDIOMAS') || upper.includes('LÍNGUAS')) return 'languages';
+    if (upper.includes('PROJETOS') || upper === 'PROJECTS' || upper.includes('PROYECTOS') || upper.includes('PORTFÓLIO') || upper.includes('PORTFOLIO')) return 'projects';
+    if (upper.includes('FORMAÇÃO') || upper.includes('EDUCAÇÃO') || upper.includes('EDUCATION') || upper.includes('FORMACIÓN')) return 'education';
+    if (upper.includes('CERTIFICAD') || upper.includes('CERTIFICAT') || upper.includes('CURSOS')) return 'certificates';
+    if (upper.includes('IDIOMAS') || upper.includes('LÍNGUAS') || upper.includes('LANGUAGES')) return 'languages';
 
     return null;
 }
@@ -524,10 +529,13 @@ const escapeLatex = (str) => {
 
 /**
  * Format structured resume data to LaTeX code
- * @param {object} data - Structured resume data
+ * @param {Partial<import('../types/models.js').ResumeData>} data - Structured resume data
+ * @param {string} [language='pt-BR'] - Output language
  * @returns {string} LaTeX code
  */
-export const formatResumeToLatex = (data) => {
+export const formatResumeToLatex = (data, language = 'pt-BR') => {
+    const spec = getLanguageSpec(language);
+    /** @type {Partial<import('../types/models.js').ResumeContact>} */
     const contact = data.contact || {};
     const experiences = Array.isArray(data.experiences) ? data.experiences : [];
     const projects = Array.isArray(data.projects) ? data.projects : [];
@@ -539,13 +547,13 @@ export const formatResumeToLatex = (data) => {
     const certificates = Array.isArray(data.certificates) ? data.certificates : [];
     const languages = Array.isArray(data.languages) ? data.languages : [];
 
-    const formatDateRange = (startDate, endDate) => [startDate, endDate].filter(Boolean).join(' a ');
+    const formatDateRange = (startDate, endDate) => [startDate, endDate].filter(Boolean).join(spec.dateRangeJoiner);
 
     let latex = `\\documentclass[a4paper,10pt]{article}
 \\usepackage{cmap}
 \\usepackage[utf8]{inputenc}
 \\usepackage[T1]{fontenc}
-\\usepackage[brazil]{babel}
+\\usepackage[${spec.latexBabel}]{babel}
 \\usepackage[left=1.6cm,right=1.6cm,top=1.5cm,bottom=1.5cm]{geometry}
 \\usepackage{enumitem}
 \\usepackage{lmodern}
@@ -571,7 +579,7 @@ ${[
 
     // Summary
     if (data.summary) {
-        latex += `\\sectiontitle{Resumo}
+        latex += `\\sectiontitle{${spec.sections.summaryLatex}}
 ${escapeLatex(data.summary)}
 
 `;
@@ -579,7 +587,7 @@ ${escapeLatex(data.summary)}
 
     // Experience
     if (experiences.length > 0) {
-        latex += `\\sectiontitle{Experiência Profissional}
+        latex += `\\sectiontitle{${spec.sections.experience}}
 `;
         experiences.forEach(exp => {
             latex += `\\textbf{${escapeLatex(exp.role)}}\\par
@@ -603,7 +611,7 @@ ${[exp.company, formatDateRange(exp.startDate, exp.endDate)].filter(Boolean).map
 
     // Projects
     if (projects.length > 0) {
-        latex += `\\sectiontitle{Projetos}
+        latex += `\\sectiontitle{${spec.sections.projects}}
 `;
         projects.forEach(project => {
             if (project.name) {
@@ -635,7 +643,7 @@ ${[exp.company, formatDateRange(exp.startDate, exp.endDate)].filter(Boolean).map
 
     // Education
     if (education.length > 0) {
-        latex += `\\sectiontitle{Formação}
+        latex += `\\sectiontitle{${spec.sections.educationLatex}}
 `;
         education.forEach(edu => {
             latex += `\\textbf{${escapeLatex(edu.degree)}}\\par
@@ -658,14 +666,14 @@ ${[edu.institution, edu.year].filter(Boolean).map(escapeLatex).join(' | ')}\\par
 
     // Skills
     if (skills.hard.length || skills.soft.length) {
-        latex += `\\sectiontitle{Habilidades}
+        latex += `\\sectiontitle{${spec.sections.skillsLatex}}
 `;
         if (skills.hard.length) {
-            latex += `\\textbf{Hard Skills:} ${skills.hard.map(escapeLatex).join(', ')}\\\\[4pt]
+            latex += `\\textbf{${spec.sections.hardSkills}:} ${skills.hard.map(escapeLatex).join(', ')}\\\\[4pt]
 `;
         }
         if (skills.soft.length) {
-            latex += `\\textbf{Soft Skills:} ${skills.soft.map(escapeLatex).join(', ')}
+            latex += `\\textbf{${spec.sections.softSkills}:} ${skills.soft.map(escapeLatex).join(', ')}
 
 `;
         }
@@ -673,7 +681,7 @@ ${[edu.institution, edu.year].filter(Boolean).map(escapeLatex).join(' | ')}\\par
 
     // Certificates
     if (certificates.length > 0) {
-        latex += `\\sectiontitle{Certificações}
+        latex += `\\sectiontitle{${spec.sections.certificatesLatex}}
 \\begin{itemize}
 `;
         certificates.forEach(cert => {
@@ -687,7 +695,7 @@ ${[edu.institution, edu.year].filter(Boolean).map(escapeLatex).join(' | ')}\\par
 
     // Languages
     if (languages.length > 0) {
-        latex += `\\sectiontitle{Idiomas}
+        latex += `\\sectiontitle{${spec.sections.languages}}
 `;
         languages.forEach((lang, index) => {
             const isLast = index === languages.length - 1;
@@ -705,14 +713,16 @@ ${[edu.institution, edu.year].filter(Boolean).map(escapeLatex).join(' | ')}\\par
 /**
  * Format Cover Letter to LaTeX code
  * @param {string} content - Cover Letter content
+ * @param {string} [language='pt-BR'] - Output language
  * @returns {string} LaTeX code
  */
-export const formatCoverLetterToLatex = (content) => {
+export const formatCoverLetterToLatex = (content, language = 'pt-BR') => {
+    const spec = getLanguageSpec(language);
     const paragraphs = String(content || '').split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
     let latex = `\\documentclass[a4paper,11pt]{article}
 \\usepackage[utf8]{inputenc}
 \\usepackage[T1]{fontenc}
-\\usepackage[brazil]{babel}
+\\usepackage[${spec.latexBabel}]{babel}
 \\usepackage[left=2.5cm,right=2.5cm,top=3cm,bottom=3cm]{geometry}
 \\usepackage{mathptmx} % Serif font for letter
 \\usepackage{setspace}

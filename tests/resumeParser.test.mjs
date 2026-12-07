@@ -150,3 +150,15 @@ test('LaTeX escaping handles backslashes without double-escaping braces and esca
     assert.match(combined, /2\\textasciicircum\{\}10/);
     assert.match(combined, /Escala 2\\textasciicircum\{\}10\.\n\nSegundo parágrafo\./);
 });
+
+test('Resume and cover letter formatters support English and Spanish output languages', () => {
+    const enText = formatResumeToText(resumeData, 'en');
+    const enLatex = formatResumeToLatex(resumeData, 'en');
+    const esCover = formatCoverLetterToLatex('Hola equipo.\n\nGracias.', 'es');
+
+    assert.match(enText, /WORK EXPERIENCE/);
+    assert.match(enText, /TECHNICAL SKILLS/i);
+    assert.match(enLatex, /\\usepackage\[english\]\{babel\}/);
+    assert.match(enLatex, /\\sectiontitle\{Work Experience\}/);
+    assert.match(esCover, /\\usepackage\[spanish\]\{babel\}/);
+});

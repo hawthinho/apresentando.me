@@ -209,3 +209,62 @@ export const improveKeywordCoverage = (resumeData, originalResumeText = '', jobD
 
     return enhancedResume;
 };
+
+export const compareResumeKeywordCoverage = (originalResumeText = '', optimizedSource = null, jobDescription = '') => {
+    const jobKeywords = extractImportantJobKeywords(jobDescription);
+    if (!jobKeywords.length) {
+        return {
+            totalJobKeywords: 0,
+            beforeMatched: [],
+            afterMatched: [],
+            addedKeywords: [],
+            preservedKeywords: [],
+            missingKeywords: [],
+            beforeCoverage: 0,
+            afterCoverage: 0,
+            deltaCoverage: 0
+        };
+    }
+
+    const optimizedText = typeof optimizedSource === 'string'
+        ? optimizedSource
+        : resumeDataToSearchText(optimizedSource || {});
+
+    const beforeMatched = [];
+    const afterMatched = [];
+    const addedKeywords = [];
+    const preservedKeywords = [];
+    const missingKeywords = [];
+
+    for (const keyword of jobKeywords) {
+        const inBefore = keywordMatches(originalResumeText, keyword);
+        const inAfter = keywordMatches(optimizedText, keyword);
+
+        if (inBefore) beforeMatched.push(keyword);
+        if (inAfter) afterMatched.push(keyword);
+
+        if (inBefore && inAfter) {
+            preservedKeywords.push(keyword);
+        } else if (!inBefore && inAfter) {
+            addedKeywords.push(keyword);
+        } else if (!inAfter) {
+            missingKeywords.push(keyword);
+        }
+    }
+
+    const total = jobKeywords.length;
+    const beforeCoverage = Math.round((beforeMatched.length / total) * 100);
+    const afterCoverage = Math.round((afterMatched.length / total) * 100);
+
+    return {
+        totalJobKeywords: total,
+        beforeMatched,
+        afterMatched,
+        addedKeywords,
+        preservedKeywords,
+        missingKeywords,
+        beforeCoverage,
+        afterCoverage,
+        deltaCoverage: afterCoverage - beforeCoverage
+    };
+};

@@ -1,9 +1,10 @@
 import { jsPDF } from 'jspdf';
 import { getContactItemLink, normalizeExternalUrl, splitContactItems } from './contactLinkService.js';
+import { getLanguageSpec } from './languageConfig.js';
 
 /**
  * Professional Resume PDF Export Service
- * Creates ATS-friendly PDF resumes directly from structured resumeData (with plain-text fallback).
+ * Creates ATS-friendly PDF resumes directly from structured resumeData with Unicode TTF font support.
  */
 
 const colors = {
@@ -12,15 +13,96 @@ const colors = {
     border: '#555555'
 };
 
+let cachedFontBase64 = null;
+let fontLoadPromise = null;
+
+const arrayBufferToBase64 = (buffer) => {
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+};
+
+export const preloadPdfFonts = async () => {
+    if (cachedFontBase64) return cachedFontBase64;
+    if (fontLoadPromise) return fontLoadPromise;
+
+    fontLoadPromise = (async () => {
+        try {
+            if (typeof window !== 'undefined' && typeof fetch === 'function') {
+                const [regularRes, boldRes] = await Promise.all([
+                    fetch('/fonts/Roboto-Regular.ttf'),
+                    fetch('/fonts/Roboto-Bold.ttf')
+                ]);
+                if (!regularRes.ok || !boldRes.ok) return null;
+                const [regularBuf, boldBuf] = await Promise.all([
+                    regularRes.arrayBuffer(),
+                    boldRes.arrayBuffer()
+                ]);
+                cachedFontBase64 = {
+                    regular: arrayBufferToBase64(regularBuf),
+                    bold: arrayBufferToBase64(boldBuf)
+                };
+                return cachedFontBase64;
+            }
+
+            if (globalThis.process?.versions?.node) {
+                const fsSpec = 'node:fs/promises';
+                const urlSpec = 'node:url';
+                const pathSpec = 'node:path';
+                const { readFile } = await import(/* @vite-ignore */ fsSpec);
+                const { fileURLToPath } = await import(/* @vite-ignore */ urlSpec);
+                const { dirname, resolve } = await import(/* @vite-ignore */ pathSpec);
+                const currentDir = dirname(fileURLToPath(import.meta.url));
+                const fontsDir = resolve(currentDir, '../../public/fonts');
+                const [regularBuf, boldBuf] = await Promise.all([
+                    readFile(resolve(fontsDir, 'Roboto-Regular.ttf')),
+                    readFile(resolve(fontsDir, 'Roboto-Bold.ttf'))
+                ]);
+                cachedFontBase64 = {
+                    regular: regularBuf.toString('base64'),
+                    bold: boldBuf.toString('base64')
+                };
+                return cachedFontBase64;
+            }
+        } catch {
+            // Gracefully fall back to built-in Helvetica when custom font cannot be loaded
+        } finally {
+            fontLoadPromise = null;
+        }
+        return null;
+    })();
+
+    return fontLoadPromise;
+};
+
+const setupDocumentFont = (doc) => {
+    if (cachedFontBase64?.regular && cachedFontBase64?.bold) {
+        try {
+            doc.addFileToVFS('Roboto-Regular.ttf', cachedFontBase64.regular);
+            doc.addFont('Roboto-Regular.ttf', 'Roboto', 'normal');
+            doc.addFileToVFS('Roboto-Bold.ttf', cachedFontBase64.bold);
+            doc.addFont('Roboto-Bold.ttf', 'Roboto', 'bold');
+            return 'Roboto';
+        } catch {
+            // Fall back cleanly if VFS registration fails
+        }
+    }
+    return 'helvetica';
+};
+
 const sectionPatterns = [
-    { regex: /^(resumo|resumo profissional|sobre mim|objetivo|perfil|summary|profile|about)/i, type: 'summary' },
-    { regex: /^(experiência|experiência profissional|experiências|experience|work experience|employment)/i, type: 'experience' },
-    { regex: /^(formação|formação acadêmica|educação|education|academic)/i, type: 'education' },
+    { regex: /^(resumo|resumo profissional|sobre mim|objetivo|perfil|summary|professional summary|profile|about|resumen|resumen profesional)/i, type: 'summary' },
+    { regex: /^(experiência|experiência profissional|experiências|experience|work experience|employment|experiencia|experiencia profesional)/i, type: 'experience' },
+    { regex: /^(formação|formação acadêmica|educação|education|academic|formación|formación académica)/i, type: 'education' },
     { regex: /^(habilidades|competências|skills|competencies|technical skills)/i, type: 'skills' },
-    { regex: /^(certificações|certificados|certifications|licenses)/i, type: 'certifications' },
-    { regex: /^(projetos|projects|portfolio)/i, type: 'projects' },
+    { regex: /^(certificações|certificados|certifications|certificaciones|licenses)/i, type: 'certifications' },
+    { regex: /^(projetos|projects|proyectos|portfolio)/i, type: 'projects' },
     { regex: /^(idiomas|languages)/i, type: 'languages' },
-    { regex: /^(contato|contact|informações de contato)/i, type: 'contact' },
+    { regex: /^(contato|contact|contacto|informações de contato)/i, type: 'contact' },
 ];
 
 const parseResumeContent = (content) => {
@@ -140,8 +222,10 @@ const isStructuredResumeData = (source) => (
     )
 );
 
-const renderStructuredResume = (doc, resumeData, layout) => {
+const renderStructuredResume = (doc, resumeData, layout, language = 'pt-BR') => {
+    const spec = getLanguageSpec(language);
     const {
+        fontFamily,
         pageWidth,
         marginLeft,
         marginRight,
@@ -165,7 +249,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
     const drawSectionHeader = (title) => {
         checkPageBreak(16);
         doc.setFontSize(10.5);
-        doc.setFont('helvetica', 'bold');
+        doc.setFont(fontFamily, 'bold');
         doc.setTextColor(colors.textPrimary);
         doc.text(title.toUpperCase(), marginLeft, getY());
         setY(getY() + 2.5);
@@ -180,7 +264,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
         const cleaned = cleanMarkdown(text).trim();
         if (!cleaned) return;
         doc.setFontSize(10);
-        doc.setFont('helvetica', 'normal');
+        doc.setFont(fontFamily, 'normal');
         doc.setTextColor(colors.textPrimary);
         const lines = doc.splitTextToSize(cleaned, contentWidth);
         for (const line of lines) {
@@ -197,7 +281,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
         setY(getY() + 1.5);
         checkPageBreak(10);
         doc.setFontSize(10);
-        doc.setFont('helvetica', 'bold');
+        doc.setFont(fontFamily, 'bold');
         doc.setTextColor(colors.textPrimary);
         const lines = doc.splitTextToSize(cleaned, contentWidth);
         for (const line of lines) {
@@ -212,7 +296,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
         const cleaned = cleanBulletText(text);
         if (!cleaned) return;
         doc.setFontSize(10);
-        doc.setFont('helvetica', 'normal');
+        doc.setFont(fontFamily, 'normal');
         doc.setTextColor(colors.textPrimary);
 
         const bulletLines = doc.splitTextToSize(cleaned, contentWidth - 10);
@@ -233,7 +317,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
     // Header: Name
     if (contact.name) {
         doc.setFontSize(18);
-        doc.setFont('helvetica', 'bold');
+        doc.setFont(fontFamily, 'bold');
         doc.setTextColor(colors.textPrimary);
         doc.text(cleanMarkdown(contact.name), marginLeft, getY());
         setY(getY() + 6);
@@ -250,14 +334,14 @@ const renderStructuredResume = (doc, resumeData, layout) => {
 
     if (contactParts.length > 0) {
         doc.setFontSize(8.5);
-        doc.setFont('helvetica', 'normal');
+        doc.setFont(fontFamily, 'normal');
         doc.setTextColor(colors.textPrimary);
         setY(drawContactInfo(doc, contactParts, contact, marginLeft, contentWidth, getY()) + 2);
     }
 
     // Summary
     if (resumeData.summary?.trim()) {
-        drawSectionHeader('Resumo Profissional');
+        drawSectionHeader(spec.sections.summary);
         const summaryParagraphs = String(resumeData.summary).split(/\n+/).map(p => p.trim()).filter(Boolean);
         summaryParagraphs.forEach((paragraph) => drawParagraph(paragraph));
         setY(getY() + 3);
@@ -265,7 +349,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
 
     // Experience
     if (experiences.length > 0) {
-        drawSectionHeader('Experiência Profissional');
+        drawSectionHeader(spec.sections.experience);
         experiences.forEach((exp) => {
             const period = [exp.startDate, exp.endDate].filter(Boolean).join(' - ');
             const heading = [exp.role, exp.company, period].filter(Boolean).join(' | ');
@@ -278,7 +362,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
 
     // Projects
     if (projects.length > 0) {
-        drawSectionHeader('Projetos');
+        drawSectionHeader(spec.sections.projects);
         projects.forEach((project) => {
             if (project.name) {
                 drawSubheading(project.name);
@@ -288,7 +372,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
                 const link = normalizeExternalUrl(urlText);
                 checkPageBreak(5);
                 doc.setFontSize(9);
-                doc.setFont('helvetica', 'normal');
+                doc.setFont(fontFamily, 'normal');
                 doc.setTextColor(colors.textSecondary);
                 drawLinkedText(doc, urlText, marginLeft, getY(), link);
                 setY(getY() + 4.5);
@@ -304,7 +388,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
 
     // Education
     if (education.length > 0) {
-        drawSectionHeader('Formação Acadêmica');
+        drawSectionHeader(spec.sections.education);
         education.forEach((edu) => {
             const heading = [edu.degree, edu.institution, edu.year].filter(Boolean).join(' | ');
             drawSubheading(heading);
@@ -315,17 +399,17 @@ const renderStructuredResume = (doc, resumeData, layout) => {
 
     // Skills
     if (skills.hard.length > 0 || skills.soft.length > 0) {
-        drawSectionHeader('Competências');
+        drawSectionHeader(spec.sections.skills);
         const drawSkillRow = (label, list) => {
             if (!list.length) return;
             checkPageBreak(8);
             doc.setFontSize(10);
-            doc.setFont('helvetica', 'bold');
+            doc.setFont(fontFamily, 'bold');
             doc.setTextColor(colors.textPrimary);
             const labelWidth = doc.getTextWidth(`${label}: `);
             doc.text(`${label}:`, marginLeft, getY());
 
-            doc.setFont('helvetica', 'normal');
+            doc.setFont(fontFamily, 'normal');
             const skillsText = cleanMarkdown(list.join(', '));
             const firstLineOptions = doc.splitTextToSize(skillsText, Math.max(40, contentWidth - labelWidth));
             if (firstLineOptions.length > 0 && firstLineOptions[0]) {
@@ -341,14 +425,14 @@ const renderStructuredResume = (doc, resumeData, layout) => {
             setY(getY() + 2);
         };
 
-        drawSkillRow('Hard Skills', skills.hard);
-        drawSkillRow('Soft Skills', skills.soft);
+        drawSkillRow(spec.sections.hardSkills, skills.hard);
+        drawSkillRow(spec.sections.softSkills, skills.soft);
         setY(getY() + 2);
     }
 
     // Certificates
     if (certificates.length > 0) {
-        drawSectionHeader('Certificados e Cursos');
+        drawSectionHeader(spec.sections.certificates);
         certificates.forEach((cert) => {
             const line = [cert.name, cert.institution, cert.year].filter(Boolean).join(' | ');
             drawBullet(line);
@@ -358,7 +442,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
 
     // Languages
     if (languages.length > 0) {
-        drawSectionHeader('Idiomas');
+        drawSectionHeader(spec.sections.languages);
         languages.forEach((lang) => {
             const line = [lang.language, lang.level].filter(Boolean).join(': ');
             drawBullet(line);
@@ -369,6 +453,7 @@ const renderStructuredResume = (doc, resumeData, layout) => {
 
 const renderTextResume = (doc, content, contactOptions, layout) => {
     const {
+        fontFamily,
         pageWidth,
         marginLeft,
         marginRight,
@@ -382,7 +467,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
 
     if (parsed.candidateName) {
         doc.setFontSize(18);
-        doc.setFont('helvetica', 'bold');
+        doc.setFont(fontFamily, 'bold');
         doc.setTextColor(colors.textPrimary);
         doc.text(parsed.candidateName, marginLeft, getY());
         setY(getY() + 6);
@@ -390,7 +475,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
 
     if (parsed.contactInfo.length > 0) {
         doc.setFontSize(8.5);
-        doc.setFont('helvetica', 'normal');
+        doc.setFont(fontFamily, 'normal');
         doc.setTextColor(colors.textPrimary);
         setY(drawContactInfo(doc, parsed.contactInfo, contactOptions, marginLeft, contentWidth, getY()) + 2);
     }
@@ -401,7 +486,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
         checkPageBreak(16);
 
         doc.setFontSize(10.5);
-        doc.setFont('helvetica', 'bold');
+        doc.setFont(fontFamily, 'bold');
         doc.setTextColor(colors.textPrimary);
         doc.text(section.title.toUpperCase(), marginLeft, getY());
         setY(getY() + 2.5);
@@ -418,7 +503,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
             checkPageBreak(12);
 
             if (section.type === 'skills') {
-                const skillLabelMatch = item.match(/^\[?(hard skills|soft skills|technical skills|ferramentas|tecnologias|idiomas)\]?[:\s]*/i);
+                const skillLabelMatch = item.match(/^\[?(hard skills|soft skills|technical skills|habilidades técnicas|habilidades blandas|ferramentas|tecnologias|idiomas)\]?[:\s]*/i);
 
                 if (skillLabelMatch) {
                     const rawLabel = skillLabelMatch[1];
@@ -427,12 +512,12 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
 
                     checkPageBreak(8);
                     doc.setFontSize(10);
-                    doc.setFont('helvetica', 'bold');
+                    doc.setFont(fontFamily, 'bold');
                     doc.setTextColor(colors.textPrimary);
                     const labelWidth = doc.getTextWidth(label + ': ');
                     doc.text(label + ':', marginLeft, getY());
 
-                    doc.setFont('helvetica', 'normal');
+                    doc.setFont(fontFamily, 'normal');
                     const skillsLines = doc.splitTextToSize(cleanMarkdown(skillsList), Math.max(40, contentWidth - labelWidth));
                     if (skillsLines.length > 0 && skillsLines[0]) {
                         doc.text(skillsLines[0], marginLeft + labelWidth, getY());
@@ -447,7 +532,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
                     setY(getY() + 2);
                 } else {
                     doc.setFontSize(10);
-                    doc.setFont('helvetica', 'normal');
+                    doc.setFont(fontFamily, 'normal');
                     doc.setTextColor(colors.textPrimary);
                     const textLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
                     for (const line of textLines) {
@@ -464,7 +549,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
             if (isBulletPoint(item)) {
                 const bulletText = cleanBulletText(item);
                 doc.setFontSize(10);
-                doc.setFont('helvetica', 'normal');
+                doc.setFont(fontFamily, 'normal');
                 doc.setTextColor(colors.textPrimary);
 
                 const bulletLines = doc.splitTextToSize(bulletText, contentWidth - 10);
@@ -486,7 +571,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
                 checkPageBreak(10);
 
                 doc.setFontSize(10);
-                doc.setFont('helvetica', 'bold');
+                doc.setFont(fontFamily, 'bold');
                 doc.setTextColor(colors.textPrimary);
 
                 const subLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
@@ -499,7 +584,7 @@ const renderTextResume = (doc, content, contactOptions, layout) => {
                 previousWasSubheading = true;
             } else {
                 doc.setFontSize(10);
-                doc.setFont('helvetica', 'normal');
+                doc.setFont(fontFamily, 'normal');
                 doc.setTextColor(colors.textPrimary);
 
                 const textLines = doc.splitTextToSize(cleanMarkdown(item), contentWidth);
@@ -529,6 +614,7 @@ export const buildResumePDF = (source, coverLetterContent = null, options = {}) 
         format: 'a4'
     });
 
+    const fontFamily = setupDocumentFont(doc);
     const pageWidth = 210;
     const pageHeight = 297;
     const marginLeft = 14;
@@ -550,7 +636,7 @@ export const buildResumePDF = (source, coverLetterContent = null, options = {}) 
 
     if (coverLetterContent) {
         doc.setFontSize(11);
-        doc.setFont('helvetica', 'normal');
+        doc.setFont(fontFamily, 'normal');
         doc.setTextColor(colors.textPrimary);
 
         const paragraphs = String(coverLetterContent).split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
@@ -570,6 +656,7 @@ export const buildResumePDF = (source, coverLetterContent = null, options = {}) 
     }
 
     const layout = {
+        fontFamily,
         pageWidth,
         pageHeight,
         marginLeft,
@@ -589,7 +676,7 @@ export const buildResumePDF = (source, coverLetterContent = null, options = {}) 
             : null;
 
     if (structuredData) {
-        renderStructuredResume(doc, structuredData, layout);
+        renderStructuredResume(doc, structuredData, layout, options.language || 'pt-BR');
     } else {
         renderTextResume(doc, source, options.contact || {}, layout);
     }
@@ -616,6 +703,7 @@ export const generateCoverLetterPDF = (content, filename = 'carta_de_apresentaca
         format: 'a4'
     });
 
+    const fontFamily = setupDocumentFont(doc);
     const pageWidth = 210;
     const pageHeight = 297;
     const marginLeft = 25;
@@ -626,7 +714,7 @@ export const generateCoverLetterPDF = (content, filename = 'carta_de_apresentaca
     let yPosition = marginTop;
 
     doc.setFontSize(11);
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(fontFamily, 'normal');
     doc.setTextColor(colors.textPrimary);
 
     const paragraphs = String(content || '').split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
@@ -650,4 +738,4 @@ export const generateCoverLetterPDF = (content, filename = 'carta_de_apresentaca
     return doc;
 };
 
-export default { buildResumePDF, generateResumePDF, generateCoverLetterPDF };
+export default { preloadPdfFonts, buildResumePDF, generateResumePDF, generateCoverLetterPDF };

@@ -1,6 +1,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { getCoverLetterStyle } from "./coverLetterStyles.js";
 import { buildKeywordTransferBrief, improveKeywordCoverage } from "./jobKeywordService.js";
+import { getLanguageSpec, resolveOutputLanguage } from "./languageConfig.js";
 import { getProvider } from "./providerConfig.js";
 import { getApiKeyForSettings, getSelectedModelForSettings, getSettings } from "./settingsService.js";
 import { sanitizeCoverLetterText, sanitizeGeneratedText } from "./textSanitizer.js";
@@ -168,7 +169,11 @@ const getOpenAICompatibleEndpoint = (providerId) => {
     throw new Error(`Provedor não suportado: ${providerId}`);
 };
 
+/**
+ * @param {{ providerId: string, model: string, messages: Array<{ role: string, content: string }>, temperature: number, expectJson: boolean, maxTokens?: number }} params
+ */
 export const buildOpenAICompatibleBody = ({ providerId, model, messages, temperature, expectJson, maxTokens = 4096 }) => {
+    /** @type {Record<string, any>} */
     const body = {
         model,
         messages,
@@ -439,6 +444,9 @@ const generateText = async ({
     });
 };
 
+/**
+ * @param {{ providerId?: string, apiKey?: string, model?: string, signal?: AbortSignal }} [options]
+ */
 export const testProviderConnection = async ({ providerId, apiKey, model, signal } = {}) => {
     const provider = getProvider(providerId);
     const cleanKey = String(apiKey || '').trim();
@@ -516,6 +524,13 @@ Formato obrigatório:
 }
 `;
 
+/**
+ * @param {string} resumeText
+ * @param {string} jobDescription
+ * @param {import('../types/models.js').PdfMetadata | null} [pdfMetadata]
+ * @param {{ signal?: AbortSignal }} [options]
+ * @returns {Promise<import('../types/models.js').AnalysisResult>}
+ */
 export const analyzeResume = async (resumeText, jobDescription, pdfMetadata = null, { signal } = {}) => {
     try {
         const hasJobDescription = Boolean(jobDescription?.trim());
@@ -614,10 +629,21 @@ Formato obrigatório:
 }
 `;
 
-export const optimizeResume = async (resumeText, jobDescription, aggressiveness, { signal } = {}) => {
+/**
+ * @param {string} resumeText
+ * @param {string} jobDescription
+ * @param {string} aggressiveness
+ * @param {{ signal?: AbortSignal, language?: import('../types/models.js').SelectableLanguageId }} [options]
+ */
+export const optimizeResume = async (resumeText, jobDescription, aggressiveness, { signal, language = 'auto' } = {}) => {
     try {
+        const resolvedLanguage = resolveOutputLanguage(language, jobDescription, resumeText);
+        const languageSpec = getLanguageSpec(resolvedLanguage);
         const keywordTransferBrief = buildKeywordTransferBrief(jobDescription);
         const userPrompt = `
+IDIOMA DE SAÍDA OBRIGATÓRIO:
+Escreva TODO o conteúdo do currículo (resumo, cargos traduzidos se necessário, bullets, skills, melhorias e impacto) em ${languageSpec.promptLanguage}.
+
 NÍVEL DE INTERVENÇÃO:
 ${getOptimizationInstructions(aggressiveness)}
 
@@ -653,6 +679,7 @@ ${jobDescription || "Não fornecida. Otimize para clareza, leitura ATS e competi
         const normalized = normalizeOptimization(parseJsonResponse(text));
         return sanitizeGeneratedText({
             ...normalized,
+            language: resolvedLanguage,
             resumeData: improveKeywordCoverage(normalized.resumeData, resumeText, jobDescription)
         });
     } catch (error) {
@@ -680,10 +707,21 @@ Direção de estilo:
 - Termine com interesse em contribuir para o time ou seguir nas próximas etapas, sem pedir agenda.
 `;
 
-export const generateCoverLetter = async (resumeText, jobDescription, styleId = 'direta', { signal } = {}) => {
+/**
+ * @param {string} resumeText
+ * @param {string} jobDescription
+ * @param {string} [styleId]
+ * @param {{ signal?: AbortSignal, language?: import('../types/models.js').SelectableLanguageId }} [options]
+ */
+export const generateCoverLetter = async (resumeText, jobDescription, styleId = 'direta', { signal, language = 'auto' } = {}) => {
     try {
+        const resolvedLanguage = resolveOutputLanguage(language, jobDescription, resumeText);
+        const languageSpec = getLanguageSpec(resolvedLanguage);
         const selectedStyle = getCoverLetterStyle(styleId);
         const userPrompt = `
+IDIOMA DE SAÍDA OBRIGATÓRIO:
+Escreva a carta inteira em ${languageSpec.promptLanguage}.
+
 ESTILO ESCOLHIDO:
 ${selectedStyle.label}
 

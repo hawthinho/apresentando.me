@@ -42,11 +42,12 @@ export const extractColumnAwareLines = (items, pageWidth) => {
 const countImages = async (page) => {
     try {
         const operatorList = await page.getOperatorList();
+        const ops = /** @type {Record<string, number>} */ (pdfjsLib.OPS);
         const imageOps = new Set([
-            pdfjsLib.OPS.paintImageXObject,
-            pdfjsLib.OPS.paintJpegXObject,
-            pdfjsLib.OPS.paintInlineImageXObject,
-            pdfjsLib.OPS.paintImageMaskXObject
+            ops.paintImageXObject,
+            ops.paintJpegXObject,
+            ops.paintInlineImageXObject,
+            ops.paintImageMaskXObject
         ].filter(Boolean));
 
         return operatorList.fnArray.filter((fn) => imageOps.has(fn)).length;

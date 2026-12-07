@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { buildResumePDF, generateCoverLetterPDF, generateResumePDF } from '../src/services/pdfExportService.js';
+import { buildResumePDF, generateCoverLetterPDF, generateResumePDF, preloadPdfFonts } from '../src/services/pdfExportService.js';
 
 test('generateResumePDF adds clickable contact link annotations', () => {
     const filename = join(tmpdir(), `apresentando-contact-links-${Date.now()}.pdf`);
@@ -87,4 +87,25 @@ test('generateCoverLetterPDF handles real paragraph breaks cleanly', () => {
     } finally {
         rmSync(filename, { force: true });
     }
+});
+
+test('preloadPdfFonts embeds Unicode Roboto TTF font and supports English section headings', async () => {
+    const loaded = await preloadPdfFonts();
+    assert.ok(loaded?.regular);
+    assert.ok(loaded?.bold);
+
+    const doc = buildResumePDF({
+        contact: { name: 'Ana Souza', email: 'ana@example.com' },
+        summary: 'Product Engineer focused on accessibility and performance.',
+        experiences: [{ role: 'Senior Engineer', company: 'Acme', startDate: '2022', endDate: 'Present', bullets: ['Delivered 99.9% uptime'] }],
+        skills: { hard: ['TypeScript', 'React'], soft: ['Ownership'] },
+        projects: [],
+        education: [],
+        certificates: [],
+        languages: []
+    }, null, { language: 'en' });
+
+    const pdf = Buffer.from(doc.output('arraybuffer')).toString('latin1');
+    assert.equal(doc.getNumberOfPages(), 1);
+    assert.match(pdf, /Roboto/);
 });

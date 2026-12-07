@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { FileText, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { optimizeResume, generateCoverLetter } from '../services/aiService';
+import { analyzeResume, optimizeResume, generateCoverLetter } from '../services/aiService';
 import { COVER_LETTER_STYLES } from '../services/coverLetterStyles';
 import { buildResumePdfFilename } from '../services/downloadFilenameService';
+import { compareResumeKeywordCoverage } from '../services/jobKeywordService';
+import { OUTPUT_LANGUAGES, getLanguageSpec, resolveOutputLanguage } from '../services/languageConfig';
 import { parseResumeText, formatResumeToText, formatResumeToLatex, formatCoverLetterToLatex, formatCombinedToLatex } from '../services/resumeParser';
 import { getActiveAiDescriptor } from '../services/settingsService';
 
@@ -19,6 +21,7 @@ export const OptimizationView = ({
     resumeText,
     optimizationResumeText,
     jobDescription,
+    originalAnalysis,
     onOpenEditor,
     editedResumeData,
     initialEditedAt,
@@ -29,6 +32,8 @@ export const OptimizationView = ({
     initialImprovements,
     initialImpact,
     initialCoverLetter,
+    initialOutputLanguage,
+    initialReanalysis,
     onOptimizationComplete,
     onNotify
 }) => {
@@ -36,6 +41,12 @@ export const OptimizationView = ({
     const [improvements, setImprovements] = useState(initialImprovements || null);
     const [impact, setImpact] = useState(initialImpact || null);
     const [aggressiveness, setAggressiveness] = useState(2);
+    const [selectedLanguage, setSelectedLanguage] = useState(initialOutputLanguage || 'auto');
+    const [resolvedLanguage, setResolvedLanguage] = useState(
+        initialOutputLanguage && initialOutputLanguage !== 'auto'
+            ? initialOutputLanguage
+            : resolveOutputLanguage('auto', jobDescription, resumeText)
+    );
     const [optimizedContent, setOptimizedContent] = useState(initialOptimizedContent || null);
     const [aiResumeData, setAiResumeData] = useState(initialResumeData || null);
     const [latexCode, setLatexCode] = useState(initialLatexCode || '');
@@ -44,6 +55,10 @@ export const OptimizationView = ({
     const [parsedResume, setParsedResume] = useState(editedResumeData || initialResumeData || null);
     const [loadingStepIndex, setLoadingStepIndex] = useState(0);
     const [lastEditedAt, setLastEditedAt] = useState(initialEditedAt ? new Date(initialEditedAt) : null);
+
+    // Before vs After AI re-analysis state
+    const [reanalysis, setReanalysis] = useState(initialReanalysis || null);
+    const [isReanalyzing, setIsReanalyzing] = useState(false);
 
     // PDF preview state
     const [previewUrl, setPreviewUrl] = useState(null);
@@ -121,6 +136,8 @@ export const OptimizationView = ({
         }
     };
 
+    const activeLanguageSpec = getLanguageSpec(resolvedLanguage);
+
     const getActiveResumeSource = () => {
         if (lastEditedAt && parsedResume) return parsedResume;
         if (aiResumeData) return aiResumeData;
@@ -129,18 +146,24 @@ export const OptimizationView = ({
     };
 
     const getActiveResumeLatex = () => {
-        if (lastEditedAt && parsedResume) return formatResumeToLatex(parsedResume);
+        if (lastEditedAt && parsedResume) return formatResumeToLatex(parsedResume, resolvedLanguage);
         if (latexCode) return latexCode;
-        if (parsedResume) return formatResumeToLatex(parsedResume);
+        if (parsedResume) return formatResumeToLatex(parsedResume, resolvedLanguage);
         return '';
     };
 
     const getCurrentResumeContent = () => {
         const source = getActiveResumeSource();
-        if (source && typeof source === 'object') return formatResumeToText(source);
+        if (source && typeof source === 'object') return formatResumeToText(source, resolvedLanguage);
         if (typeof source === 'string' && source) return source;
         return resumeText;
     };
+
+    const keywordComparison = useMemo(() => {
+        const targetSource = (lastEditedAt && parsedResume) || aiResumeData || parsedResume || optimizedContent;
+        if (!jobDescription?.trim() || !targetSource) return null;
+        return compareResumeKeywordCoverage(resumeText, targetSource, jobDescription);
+    }, [resumeText, jobDescription, lastEditedAt, parsedResume, aiResumeData, optimizedContent]);
 
     const handleOptimize = async () => {
         if (abortControllerRef.current) abortControllerRef.current.abort();
@@ -158,13 +181,16 @@ export const OptimizationView = ({
             const optimizationAi = getActiveAiDescriptor();
             const sourceText = optimizationResumeText || resumeText;
             const result = await optimizeResume(sourceText, jobDescription, levels[aggressiveness].promptType, {
-                signal: controller.signal
+                signal: controller.signal,
+                language: selectedLanguage
             });
 
+            const effectiveLanguage = result.language || resolveOutputLanguage(selectedLanguage, jobDescription, sourceText);
             const resumeData = result.resumeData;
-            const generatedText = formatResumeToText(resumeData);
-            const generatedLatex = formatResumeToLatex(resumeData);
+            const generatedText = formatResumeToText(resumeData, effectiveLanguage);
+            const generatedLatex = formatResumeToLatex(resumeData, effectiveLanguage);
 
+            setResolvedLanguage(effectiveLanguage);
             setOptimizedContent(generatedText);
             setAiResumeData(resumeData);
             setLatexCode(generatedLatex);
@@ -172,6 +198,7 @@ export const OptimizationView = ({
             setImprovements(result.improvements || []);
             setImpact(result.impact || null);
             setLastEditedAt(null);
+            setReanalysis(null);
 
             if (onOptimizationComplete) {
                 onOptimizationComplete({
@@ -179,6 +206,8 @@ export const OptimizationView = ({
                     optimizedResumeData: resumeData,
                     editedResumeData: null,
                     editedAt: null,
+                    outputLanguage: effectiveLanguage,
+                    reanalysisData: null,
                     latexCode: generatedLatex,
                     improvements: result.improvements,
                     impact: result.impact,
@@ -202,26 +231,64 @@ export const OptimizationView = ({
         }
     };
 
+    const handleReanalyzeOptimized = async () => {
+        setIsReanalyzing(true);
+        try {
+            const currentText = getCurrentResumeContent();
+            const syntheticMetadata = {
+                pageCount: previewPages || 1,
+                imageCount: 0,
+                likelyTwoColumns: false,
+                possibleSidebar: false,
+                warnings: []
+            };
+            const result = await analyzeResume(currentText, jobDescription, syntheticMetadata);
+            setReanalysis(result);
+            if (onOptimizationComplete) {
+                onOptimizationComplete({ reanalysisData: result });
+            }
+            notify('Re-avaliação concluída! Confira a evolução do score.', 'success');
+        } catch (error) {
+            console.error(error);
+            notify(error.message || 'Não foi possível re-avaliar a versão otimizada.', 'error');
+        } finally {
+            setIsReanalyzing(false);
+        }
+    };
+
     const handleDownloadPDF = async () => {
-        const { generateResumePDF } = await import('../services/pdfExportService');
+        const { preloadPdfFonts, generateResumePDF } = await import('../services/pdfExportService');
+        await preloadPdfFonts();
         const source = aiResumeData || optimizedContent;
-        generateResumePDF(source, buildResumePdfFilename(source), null, { contact: aiResumeData?.contact });
+        generateResumePDF(
+            source,
+            buildResumePdfFilename(source, activeLanguageSpec.filePrefixes.resume),
+            null,
+            { contact: aiResumeData?.contact, language: resolvedLanguage }
+        );
     };
 
     const handleDownloadEditedPDF = async () => {
         if (!parsedResume) return;
-        const { generateResumePDF } = await import('../services/pdfExportService');
-        generateResumePDF(parsedResume, buildResumePdfFilename(parsedResume), null, { contact: parsedResume.contact });
+        const { preloadPdfFonts, generateResumePDF } = await import('../services/pdfExportService');
+        await preloadPdfFonts();
+        generateResumePDF(
+            parsedResume,
+            buildResumePdfFilename(parsedResume, activeLanguageSpec.filePrefixes.resume),
+            null,
+            { contact: parsedResume.contact, language: resolvedLanguage }
+        );
     };
 
     const handleDownloadCombinedPDF = async () => {
-        const { generateResumePDF } = await import('../services/pdfExportService');
+        const { preloadPdfFonts, generateResumePDF } = await import('../services/pdfExportService');
+        await preloadPdfFonts();
         const source = getActiveResumeSource();
         generateResumePDF(
             source,
-            buildResumePdfFilename(source, 'Pacote Candidatura'),
+            buildResumePdfFilename(source, activeLanguageSpec.filePrefixes.package),
             coverLetter,
-            { contact: typeof source === 'object' ? source?.contact : parsedResume?.contact }
+            { contact: typeof source === 'object' ? source?.contact : parsedResume?.contact, language: resolvedLanguage }
         );
     };
 
@@ -235,10 +302,12 @@ export const OptimizationView = ({
 
         setIsGeneratingPreview(true);
         try {
-            const { buildResumePDF } = await import('../services/pdfExportService');
+            const { preloadPdfFonts, buildResumePDF } = await import('../services/pdfExportService');
+            await preloadPdfFonts();
             const source = getActiveResumeSource();
             const doc = buildResumePDF(source, null, {
-                contact: typeof source === 'object' ? source?.contact : parsedResume?.contact
+                contact: typeof source === 'object' ? source?.contact : parsedResume?.contact,
+                language: resolvedLanguage
             });
             const blob = doc.output('blob');
             const url = URL.createObjectURL(blob);
@@ -270,7 +339,9 @@ export const OptimizationView = ({
 
         setIsGeneratingCoverLetter(true);
         try {
-            const letter = await generateCoverLetter(getCurrentResumeContent(), jobDescription, selectedCoverLetterStyle);
+            const letter = await generateCoverLetter(getCurrentResumeContent(), jobDescription, selectedCoverLetterStyle, {
+                language: resolvedLanguage
+            });
             setCoverLetter(letter);
             setSelectedCoverLetterStyle('');
             setIsEditingCoverLetter(false);
@@ -295,11 +366,12 @@ export const OptimizationView = ({
 
     const handleDownloadCoverLetterPDF = async () => {
         if (!coverLetter) return;
-        const { generateCoverLetterPDF } = await import('../services/pdfExportService');
+        const { preloadPdfFonts, generateCoverLetterPDF } = await import('../services/pdfExportService');
+        await preloadPdfFonts();
         const source = getActiveResumeSource();
         generateCoverLetterPDF(
             coverLetter,
-            buildResumePdfFilename(source || optimizedContent, 'Carta de Apresentação')
+            buildResumePdfFilename(source || optimizedContent, activeLanguageSpec.filePrefixes.coverLetter)
         );
     };
 
@@ -431,7 +503,33 @@ export const OptimizationView = ({
                                 })}
                             </div>
 
-                            <div className="mt-8 flex justify-end gap-4 border-t-2 border-foreground/30 pt-8">
+                            <div className="border-4 border-foreground bg-white p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                <div>
+                                    <label htmlFor="output-language-select" className="block font-space font-black text-lg uppercase tracking-tight">
+                                        Idioma do currículo e exportações
+                                    </label>
+                                    <p className="font-jetbrains text-[11px] font-bold uppercase text-muted-foreground mt-1">
+                                        Adapta o texto gerado, títulos das seções no PDF/LaTeX e nomes dos arquivos.
+                                    </p>
+                                </div>
+                                <div className="relative w-full md:w-80 shrink-0">
+                                    <select
+                                        id="output-language-select"
+                                        value={selectedLanguage}
+                                        onChange={(e) => setSelectedLanguage(e.target.value)}
+                                        className="w-full h-12 border-4 border-foreground bg-[#F4F4F0] px-4 pr-10 font-jetbrains font-bold text-xs uppercase appearance-none focus:outline-none focus:ring-4 focus:ring-primary"
+                                    >
+                                        {OUTPUT_LANGUAGES.map((lang) => (
+                                            <option key={lang.id} value={lang.id}>{lang.label}</option>
+                                        ))}
+                                    </select>
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
+                                        <path d="M6 9l6 6 6-6" />
+                                    </svg>
+                                </div>
+                            </div>
+
+                            <div className="mt-4 flex justify-end gap-4 border-t-2 border-foreground/30 pt-8">
                                 <Button className="h-14 px-8 rounded-none border-4 border-foreground bg-primary text-foreground hover:bg-foreground hover:text-primary font-jetbrains font-black uppercase text-sm shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 active:translate-x-1 active:shadow-none" onClick={handleOptimize}>
                                     Iniciar otimização
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="w-5 h-5 ml-2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
@@ -584,9 +682,9 @@ export const OptimizationView = ({
                                             </button>
                                             {showEditedLatex && (
                                                 <div className="p-4 border-t-2 border-foreground bg-[#F4F4F0]">
-                                                    <textarea readOnly value={formatResumeToLatex(parsedResume)} className="w-full h-32 bg-foreground text-primary font-jetbrains text-xs p-4 resize-none mb-4 focus:outline-none" />
+                                                    <textarea readOnly value={formatResumeToLatex(parsedResume, resolvedLanguage)} className="w-full h-32 bg-foreground text-primary font-jetbrains text-xs p-4 resize-none mb-4 focus:outline-none" />
                                                     <div className="flex flex-col md:flex-row gap-3">
-                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => copyToClipboard(formatResumeToLatex(parsedResume), 'Código LaTeX editado copiado!')}>Copiar código</Button>
+                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => copyToClipboard(formatResumeToLatex(parsedResume, resolvedLanguage), 'Código LaTeX editado copiado!')}>Copiar código</Button>
                                                         <a href="https://prism.openai.com/" target="_blank" rel="noopener noreferrer" className="w-full md:flex-1 block">
                                                             <Button className="w-full rounded-none border-2 border-foreground bg-primary hover:bg-foreground hover:text-primary text-foreground font-jetbrains uppercase text-[10px] font-bold">Ir para Prism ↗</Button>
                                                         </a>
@@ -603,6 +701,117 @@ export const OptimizationView = ({
                                 )}
                             </div>
                             
+                            {/* Before vs After Comparison */}
+                            {(keywordComparison?.totalJobKeywords > 0 || originalAnalysis) && (
+                                <section className="border-4 border-foreground bg-white p-6 md:p-8 flex flex-col gap-6 shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]">
+                                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b-2 border-foreground/20 pb-4">
+                                        <div>
+                                            <span className="inline-block font-jetbrains font-black uppercase text-[10px] bg-foreground text-primary px-2.5 py-1 mb-2">
+                                                Comparativo Antes vs. Depois • {activeLanguageSpec.label}
+                                            </span>
+                                            <h4 className="font-space font-black text-2xl md:text-3xl uppercase tracking-tighter">
+                                                Evolução ATS e Palavras-Chave
+                                            </h4>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            onClick={handleReanalyzeOptimized}
+                                            disabled={isReanalyzing}
+                                            className="rounded-none h-12 px-5 border-4 border-foreground bg-primary text-foreground hover:bg-foreground hover:text-primary font-jetbrains font-black uppercase text-xs shrink-0"
+                                        >
+                                            {isReanalyzing ? 'Re-avaliando...' : reanalysis ? 'Re-avaliar novamente' : 'Re-avaliar Score com IA'}
+                                        </Button>
+                                    </div>
+
+                                    {reanalysis && originalAnalysis && (
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                            <div className="border-2 border-foreground bg-[#F4F4F0] p-4 flex items-center justify-between gap-4">
+                                                <div>
+                                                    <span className="font-jetbrains text-[10px] font-black uppercase text-muted-foreground block">ATS Score</span>
+                                                    <span className="font-space font-black text-2xl md:text-3xl">
+                                                        {originalAnalysis.atsScore} → {reanalysis.atsScore}
+                                                    </span>
+                                                </div>
+                                                <span className={`font-jetbrains font-black text-xs px-2.5 py-1 border-2 border-foreground ${reanalysis.atsScore >= originalAnalysis.atsScore ? 'bg-primary text-foreground' : 'bg-destructive text-destructive-foreground'}`}>
+                                                    {reanalysis.atsScore - originalAnalysis.atsScore >= 0 ? '+' : ''}{reanalysis.atsScore - originalAnalysis.atsScore} pts
+                                                </span>
+                                            </div>
+                                            {originalAnalysis.matchScore !== null && reanalysis.matchScore !== null && (
+                                                <div className="border-2 border-foreground bg-[#F4F4F0] p-4 flex items-center justify-between gap-4">
+                                                    <div>
+                                                        <span className="font-jetbrains text-[10px] font-black uppercase text-muted-foreground block">Match com a Vaga</span>
+                                                        <span className="font-space font-black text-2xl md:text-3xl">
+                                                            {originalAnalysis.matchScore}% → {reanalysis.matchScore}%
+                                                        </span>
+                                                    </div>
+                                                    <span className={`font-jetbrains font-black text-xs px-2.5 py-1 border-2 border-foreground ${reanalysis.matchScore >= originalAnalysis.matchScore ? 'bg-primary text-foreground' : 'bg-destructive text-destructive-foreground'}`}>
+                                                        {reanalysis.matchScore - originalAnalysis.matchScore >= 0 ? '+' : ''}{reanalysis.matchScore - originalAnalysis.matchScore}%
+                                                    </span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {keywordComparison && keywordComparison.totalJobKeywords > 0 && (
+                                        <div className="flex flex-col gap-5">
+                                            <div className="flex flex-wrap items-center gap-4 bg-[#F4F4F0] border-2 border-foreground p-4">
+                                                <div>
+                                                    <span className="font-jetbrains text-[10px] font-black uppercase text-muted-foreground block">Cobertura determinística da vaga</span>
+                                                    <span className="font-space font-black text-2xl md:text-3xl">
+                                                        {keywordComparison.beforeCoverage}% → {keywordComparison.afterCoverage}%
+                                                    </span>
+                                                </div>
+                                                <span className={`font-jetbrains font-black text-xs px-3 py-1 border-2 border-foreground ${keywordComparison.deltaCoverage >= 0 ? 'bg-primary text-foreground' : 'bg-white text-foreground'}`}>
+                                                    {keywordComparison.deltaCoverage >= 0 ? '+' : ''}{keywordComparison.deltaCoverage}% ({keywordComparison.afterMatched.length}/{keywordComparison.totalJobKeywords} termos)
+                                                </span>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                                <div className="border-2 border-foreground p-4 bg-primary/15">
+                                                    <span className="font-jetbrains text-[10px] font-black uppercase block mb-2">
+                                                        Incorporadas ({keywordComparison.addedKeywords.length})
+                                                    </span>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {keywordComparison.addedKeywords.length > 0 ? keywordComparison.addedKeywords.map((kw) => (
+                                                            <span key={kw} className="bg-primary border border-foreground px-2 py-0.5 font-jetbrains text-[10px] font-bold uppercase">{kw}</span>
+                                                        )) : (
+                                                            <span className="font-jetbrains text-[11px] text-muted-foreground">Todos os termos compatíveis já estavam presentes.</span>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                <div className="border-2 border-foreground p-4 bg-[#F4F4F0]">
+                                                    <span className="font-jetbrains text-[10px] font-black uppercase block mb-2">
+                                                        Preservadas ({keywordComparison.preservedKeywords.length})
+                                                    </span>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {keywordComparison.preservedKeywords.length > 0 ? keywordComparison.preservedKeywords.slice(0, 12).map((kw) => (
+                                                            <span key={kw} className="bg-white border border-foreground px-2 py-0.5 font-jetbrains text-[10px] font-bold uppercase">{kw}</span>
+                                                        )) : (
+                                                            <span className="font-jetbrains text-[11px] text-muted-foreground">Nenhum termo prévio encontrado.</span>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                <div className="border-2 border-foreground p-4 bg-white">
+                                                    <span className="font-jetbrains text-[10px] font-black uppercase block mb-2">
+                                                        Não inventadas / ausentes ({keywordComparison.missingKeywords.length})
+                                                    </span>
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {keywordComparison.missingKeywords.length > 0 ? keywordComparison.missingKeywords.slice(0, 10).map((kw) => (
+                                                            <span key={kw} className="bg-destructive/10 border border-destructive text-destructive px-2 py-0.5 font-jetbrains text-[10px] font-bold uppercase">{kw}</span>
+                                                        )) : (
+                                                            <span className="font-jetbrains text-[11px] text-muted-foreground">100% dos termos extraídos cobertos.</span>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </section>
+                            )}
+
                             {improvements && improvements.length > 0 && impact && (
                                 <div className="border-4 border-foreground bg-white p-8 px-8 flex flex-col gap-6 shadow-[8px_8px_0px_0px_rgba(212,255,0,1)]">
                                     <div>
@@ -710,9 +919,9 @@ export const OptimizationView = ({
                                             </button>
                                             {showCoverLetterLatex && (
                                                 <div className="p-4 border-t-2 border-foreground bg-[#F4F4F0]">
-                                                    <textarea readOnly value={formatCoverLetterToLatex(coverLetter)} className="w-full h-32 bg-foreground text-primary font-jetbrains text-xs p-4 resize-none mb-4 focus:outline-none" />
+                                                    <textarea readOnly value={formatCoverLetterToLatex(coverLetter, resolvedLanguage)} className="w-full h-32 bg-foreground text-primary font-jetbrains text-xs p-4 resize-none mb-4 focus:outline-none" />
                                                     <div className="flex flex-col md:flex-row gap-3">
-                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => copyToClipboard(formatCoverLetterToLatex(coverLetter), 'Código LaTeX da carta copiado!')}>Copiar código</Button>
+                                                        <Button variant="outline" className="w-full md:flex-1 rounded-none border-2 border-foreground font-jetbrains uppercase text-[10px] font-bold" onClick={() => copyToClipboard(formatCoverLetterToLatex(coverLetter, resolvedLanguage), 'Código LaTeX da carta copiado!')}>Copiar código</Button>
                                                         <a href="https://prism.openai.com/" target="_blank" rel="noopener noreferrer" className="w-full md:flex-1 block">
                                                             <Button className="w-full rounded-none border-2 border-foreground bg-primary hover:bg-foreground hover:text-primary text-foreground font-jetbrains uppercase text-[10px] font-bold">Ir para Prism ↗</Button>
                                                         </a>

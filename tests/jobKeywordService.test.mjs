@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
     buildKeywordTransferBrief,
+    compareResumeKeywordCoverage,
     extractImportantJobKeywords,
     improveKeywordCoverage
 } from '../src/services/jobKeywordService.js';
@@ -103,4 +104,23 @@ test('extractImportantJobKeywords does not trigger substring false positives in 
     assert.equal(keywords.includes('Java'), false);
     assert.equal(keywords.includes('Dados'), false);
     assert.equal(keywords.includes('JavaScript'), true);
+});
+
+test('compareResumeKeywordCoverage measures before vs after ATS keyword progress', () => {
+    const job = 'Requisitos: React, TypeScript, Node.js, Docker e Kubernetes.';
+    const original = 'Desenvolvedora com foco em React e TypeScript.';
+    const optimized = {
+        summary: 'Desenvolvedora fullstack com React, TypeScript e Node.js.',
+        experiences: [{ role: 'Dev', company: 'Acme', bullets: ['Criou APIs com Node.js e Docker'] }],
+        skills: { hard: ['React', 'TypeScript', 'Node.js', 'Docker'], soft: [] }
+    };
+
+    const comparison = compareResumeKeywordCoverage(original, optimized, job);
+
+    assert.ok(comparison.afterCoverage > comparison.beforeCoverage);
+    assert.ok(comparison.deltaCoverage > 0);
+    assert.ok(comparison.addedKeywords.includes('Node.js'));
+    assert.ok(comparison.addedKeywords.includes('Docker'));
+    assert.ok(comparison.preservedKeywords.includes('React'));
+    assert.ok(comparison.missingKeywords.includes('Kubernetes'));
 });

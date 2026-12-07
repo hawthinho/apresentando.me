@@ -291,6 +291,7 @@ function App() {
               resumeText={resumeText}
               optimizationResumeText={optimizationResumeText || resumeText}
               jobDescription={jobDescription}
+              originalAnalysis={analysisData}
               onOpenEditor={handleOpenEditor}
               editedResumeData={editingResumeData}
               initialEditedAt={activeItem?.editedAt || null}
@@ -300,6 +301,8 @@ function App() {
               initialImprovements={activeItem?.improvements}
               initialImpact={activeItem?.impact}
               initialCoverLetter={activeItem?.coverLetter}
+              initialOutputLanguage={activeItem?.outputLanguage || 'auto'}
+              initialReanalysis={activeItem?.reanalysisData || null}
               onOptimizationComplete={(optData) => {
                 if (activeAnalysisId) {
                   updateAnalysis(activeAnalysisId, optData);
